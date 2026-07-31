@@ -8,7 +8,7 @@ import { validateEnv, config } from "./config/env.js"
 import { taskRouter } from "./routes/taskRouter.js"
 import { logger } from "./middleware/logger.js"
 import morgan from "morgan"
-import { limiter } from "./middleware/limiter.js"
+import { limiter, taskWriteLimiter } from "./middleware/limiter.js"
 import { authRouter } from "./routes/authRouter.js"
 import { authMiddleware } from "./middleware/auth.js"
 
@@ -79,7 +79,7 @@ server.get("/", (req, res) => {
 })
 
 server.use("/auth", limiter, authRouter)
-server.use("/tasks", authMiddleware, taskRouter)
+server.use("/tasks", authMiddleware, taskWriteLimiter, taskRouter)
 
 server.use((req, res) => {
   res.status(404).json({

@@ -1,0 +1,179 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { getAuthHeaders, isTokenValid, isAuthenticated, apiCall, logout } from '../../src/utils/auth.js'
+import { server, db, makeTask, API } from '../mocks/server.js'
+import { http, HttpResponse } from 'msw'
+
+/** Arma un JWT de mentira: el cliente sólo decodifica, la autoridad es el servidor. */
+const fakeJwt = (payload) => {
+  const b64 = (obj) => btoa(JSON.stringify(obj)).replace(/=+$/, '')
+  return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(payload)}.firma-irrelevante`
+}
+
+const enUnaHora = () => Math.floor(Date.now() / 1000) + 3600
+const haceUnaHora = () => Math.floor(Date.now() / 1000) - 3600
+
+describe('isTokenValid', () => {
+  it('devuelve false si no hay token', () => {
+    expect(isTokenValid()).toBe(false)
+  })
+
+  it('devuelve true con un token vigente', () => {
+    localStorage.setItem('token', fakeJwt({ id: '1', exp: enUnaHora() }))
+    expect(isTokenValid()).toBe(true)
+  })
+
+  it('devuelve false y limpia el storage con un token expirado', () => {
+    localStorage.setItem('token', fakeJwt({ id: '1', exp: haceUnaHora() }))
+    localStorage.setItem('user', '{"id":"1"}')
+
+    expect(isTokenValid()).toBe(false)
+    expect(localStorage.getItem('token')).toBeNull()
+    expect(localStorage.getItem('user')).toBeNull()
+  })
+
+  it.each([
+    ['sin puntos', 'no-es-un-jwt'],
+    ['payload no base64', 'a.!!!.c'],
+    ['payload no JSON', `a.${btoa('esto no es json')}.c`],
+    ['string vacío…', ' ']
+  ])('devuelve false con un token malformado: %s', (_label, token) => {
+    localStorage.setItem('token', token)
+    expect(isTokenValid()).toBe(false)
+  })
+
+  it('acepta un token sin exp: no se puede afirmar que expiró', () => {
+    localStorage.setItem('token', fakeJwt({ id: '1' }))
+    expect(isTokenValid()).toBe(true)
+  })
+
+  // Hallazgo F1-023, Medio, abierto. El JWT usa base64url, pero el cliente
+  // pasa el payload directo a atob. Un payload con '-' o '_' revienta.
+  it('[F1-023 abierto] falla con un payload base64url que contiene - o _', () => {
+    // btoa sólo acepta Latin1, así que primero se pasa el JSON a bytes UTF-8.
+    // Es exactamente lo que le falta al cliente para decodificar bien.
+    const aBase64 = (obj) =>
+      btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(obj))))
+
+    // Que aparezca '+' o '/' depende del alineamiento de los bytes en grupos
+    // de tres, así que se corre el offset con un relleno de un byte hasta
+    // dar con uno. Acotado y determinista.
+    let base64 = ''
+    for (let relleno = 0; relleno < 3 && !/[+/]/.test(base64); relleno++) {
+      base64 = aBase64({
+        id: '1',
+        username: `${'x'.repeat(relleno)}¿अ`,
+        exp: enUnaHora()
+      })
+    }
+
+    // Si no hay carácter conflictivo, el test no estaría probando nada.
+    expect(base64).toMatch(/[+/]/)
+
+    const base64url = base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    expect(base64url).toMatch(/[-_]/)
+
+    localStorage.setItem('token', `header.${base64url}.firma`)
+
+    // Hoy el cliente rechaza un token que el servidor considera válido.
+    expect(isTokenValid()).toBe(false)
+  })
+})
+
+describe('getAuthHeaders', () => {
+  it('incluye el bearer del storage', () => {
+    localStorage.setItem('token', 'abc123')
+    expect(getAuthHeaders()).toEqual({
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer abc123'
+    })
+  })
+})
+
+describe('isAuthenticated', () => {
+  it('refleja la validez del token', () => {
+    expect(isAuthenticated()).toBe(false)
+    localStorage.setItem('token', fakeJwt({ id: '1', exp: enUnaHora() }))
+    expect(isAuthenticated()).toBe(true)
+  })
+})
+
+describe('logout', () => {
+  it('limpia credenciales y redirige a /auth', () => {
+    localStorage.setItem('token', 'x')
+    localStorage.setItem('user', 'y')
+
+    logout()
+
+    expect(localStorage.getItem('token')).toBeNull()
+    expect(localStorage.getItem('user')).toBeNull()
+    expect(window.location.href).toBe('/auth')
+  })
+})
+
+describe('apiCall', () => {
+  beforeEach(() => {
+    localStorage.setItem('token', fakeJwt({ id: 'user-1', exp: enUnaHora() }))
+  })
+
+  it('devuelve el JSON del servidor en el camino feliz', async () => {
+    db.seed([makeTask('Comprar pan')])
+
+    const res = await apiCall('/tasks')
+
+    expect(res.success).toBe(true)
+    expect(res.data).toHaveLength(1)
+    expect(res.data[0].text).toBe('Comprar pan')
+  })
+
+  it('adjunta el header Authorization', async () => {
+    let recibido
+    server.use(http.get(`${API}/tasks`, ({ request }) => {
+      recibido = request.headers.get('authorization')
+      return HttpResponse.json({ success: true, data: [] })
+    }))
+
+    await apiCall('/tasks')
+
+    expect(recibido).toMatch(/^Bearer /)
+  })
+
+  it('lanza y desloguea ante un 401 del servidor', async () => {
+    server.use(http.get(`${API}/tasks`, () =>
+      HttpResponse.json({ success: false }, { status: 401 })))
+
+    await expect(apiCall('/tasks')).rejects.toThrow(/Sesión expirada/)
+    expect(localStorage.getItem('token')).toBeNull()
+  })
+
+  it('propaga el mensaje de error del servidor', async () => {
+    server.use(http.post(`${API}/tasks`, () =>
+      HttpResponse.json({ success: false, error: 'Texto inválido' }, { status: 400 })))
+
+    await expect(apiCall('/tasks', { method: 'POST' })).rejects.toThrow('Texto inválido')
+  })
+
+  it('degrada a un mensaje genérico si el error no trae JSON', async () => {
+    server.use(http.get(`${API}/tasks`, () =>
+      new HttpResponse('<html>boom</html>', { status: 500 })))
+
+    await expect(apiCall('/tasks')).rejects.toThrow('Error 500')
+  })
+
+  it('convierte una caída de red en un error legible', async () => {
+    server.use(http.get(`${API}/tasks`, () => HttpResponse.error()))
+
+    await expect(apiCall('/tasks')).rejects.toThrow(/Error de conexión|Failed to fetch/)
+  })
+
+  it('no llama a la red si el token ya expiró', async () => {
+    localStorage.setItem('token', fakeJwt({ id: '1', exp: haceUnaHora() }))
+    let llamado = false
+    server.use(http.get(`${API}/tasks`, () => {
+      llamado = true
+      return HttpResponse.json({ success: true, data: [] })
+    }))
+
+    await expect(apiCall('/tasks')).rejects.toThrow('Sesión expirada')
+    expect(llamado).toBe(false)
+  })
+})

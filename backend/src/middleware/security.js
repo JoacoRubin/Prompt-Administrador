@@ -4,37 +4,32 @@ import helmet from "helmet"
 import hpp from "hpp"
 
 /**
- * Sanitización manual de NoSQL injection
- * Compatible con Express 5
+ * Rechazo estructural de claves peligrosas para queries de MongoDB.
+ * Los valores string se preservan sin cambios.
  */
-const sanitizeValue = (value) => {
-  if (typeof value === 'string') {
-    return value.replace(/[$\.]/g, '_')
-  }
+const hasMongoOperatorKey = (value) => {
   if (Array.isArray(value)) {
-    return value.map(sanitizeValue)
+    return value.some(hasMongoOperatorKey)
   }
-  if (typeof value === 'object' && value !== null) {
-    const sanitized = {}
-    Object.keys(value).forEach(key => {
-      sanitized[key] = sanitizeValue(value[key])
-    })
-    return sanitized
+
+  if (typeof value !== 'object' || value === null) {
+    return false
   }
-  return value
+
+  return Object.entries(value).some(([key, nestedValue]) => {
+    return key.startsWith('$') || key.includes('.') || hasMongoOperatorKey(nestedValue)
+  })
 }
 
 export const mongoSanitization = (req, res, next) => {
-  if (req.body) {
-    req.body = sanitizeValue(req.body)
-  }
-  if (req.params) {
-    Object.keys(req.params).forEach(key => {
-      req.params[key] = sanitizeValue(req.params[key])
+  if (hasMongoOperatorKey(req.body) || hasMongoOperatorKey(req.query)) {
+    return res.status(400).json({
+      success: false,
+      error: "La solicitud contiene campos inválidos"
     })
   }
-  // No sanitizamos req.query porque es inmutable en Express 5
-  next()
+
+  return next()
 }
 
 /**

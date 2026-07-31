@@ -2,11 +2,29 @@
 import { Types } from "mongoose"
 import { Task } from "../models/tasks.model.js"
 
+// Sin tope, esta ruta devuelve la colección entera del usuario: a 250.000 tareas
+// son 47 MB y ~4,4 s de proceso ocupado, que en Node bloquean a todos los demás.
+// El tope es del servidor y no negociable por el cliente.
+const MAX_TASKS_LIMIT = 500
+const DEFAULT_TASKS_LIMIT = 200
+
 const getAllTasks = async (req, res) => {
   try {
-    // Solo traer tareas del usuario logueado
-    const tasks = await Task.find({ userId: req.user.id }).sort({ createdAt: -1 })
-    res.json({ success: true, data: tasks })
+    const requested = Number.parseInt(req.query.limit, 10)
+    const limit = Number.isInteger(requested) && requested > 0
+      ? Math.min(requested, MAX_TASKS_LIMIT)
+      : DEFAULT_TASKS_LIMIT
+
+    // Se pide uno de más para saber si quedan tareas sin contar la colección.
+    const found = await Task.find({ userId: req.user.id })
+      .sort({ createdAt: -1 })
+      .limit(limit + 1)
+      .lean()
+
+    const hasMore = found.length > limit
+    const tasks = hasMore ? found.slice(0, limit) : found
+
+    res.json({ success: true, data: tasks, pageInfo: { limit, hasMore } })
   } catch (e) {
     res.status(500).json({ success: false, error: e.message })
   }

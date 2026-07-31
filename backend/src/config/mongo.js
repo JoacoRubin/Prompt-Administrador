@@ -1,12 +1,8 @@
 import mongoose from "mongoose"
 
 const connectDb = async () => {
-  try {
-    await mongoose.connect(process.env.URI_DB)
-    console.log("✅ Conectado a MongoDB con éxito")
-  } catch (error) {
-    console.log("❌ Error al conectarse a MongoDB", error.message)
-  }
+  await mongoose.connect(process.env.URI_DB)
+  console.log("✅ Conectado a MongoDB con éxito")
 }
 
 const getDbStatus = () => {

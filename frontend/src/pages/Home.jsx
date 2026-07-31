@@ -1,26 +1,69 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { Mic, Square, CheckCircle, XCircle, Trash2, Edit2 } from "lucide-react";
 import { apiCall, logout } from "../utils/auth";
 import { useSpeechRecognition } from "../hooks/useSpeechRecognition";
+import {
+  completeVoiceOperation,
+  recordVoicePerformanceEvent
+} from "../utils/voicePerformance";
 
 export function Home() {
   const [tasks, setTasks] = useState([]);
   const [newTaskText, setNewTaskText] = useState("");
   const [editingTask, setEditingTask] = useState(null);
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [hasMoreTasks, setHasMoreTasks] = useState(false);
+  const pendingVoiceCommitsRef = useRef(new WeakMap());
+  const pendingVoiceOperationsRef = useRef(new Set());
+  const voiceInstrumentationMountedRef = useRef(true);
 
-  const addTask = useCallback(async (text) => {
+  const addTask = useCallback(async (text, voiceOperation) => {
     if (!text.trim()) return;
-    
+
+    if (voiceOperation) {
+      pendingVoiceOperationsRef.current.add(voiceOperation);
+      recordVoicePerformanceEvent(voiceOperation, 'tasks_post_started');
+    }
+
     try {
       const newTask = await apiCall('/tasks', {
         method: 'POST',
         body: JSON.stringify({ text: text.trim() })
       });
+
+      if (voiceOperation) {
+        recordVoicePerformanceEvent(
+          voiceOperation,
+          'tasks_post_finished'
+        );
+
+        const canCorrelateCommit = newTask !== null &&
+          (typeof newTask === 'object' || typeof newTask === 'function');
+
+        if (voiceInstrumentationMountedRef.current && canCorrelateCommit) {
+          pendingVoiceCommitsRef.current.set(newTask, voiceOperation);
+        } else {
+          pendingVoiceOperationsRef.current.delete(voiceOperation);
+          completeVoiceOperation(
+            voiceOperation,
+            voiceInstrumentationMountedRef.current ? 'error' : 'aborted'
+          );
+        }
+      }
+
       setTasks((prev) => [...prev, newTask]);
       setNewTaskText("");
     } catch (error) {
+      if (voiceOperation) {
+        recordVoicePerformanceEvent(
+          voiceOperation,
+          'tasks_post_finished',
+          'error'
+        );
+        pendingVoiceOperationsRef.current.delete(voiceOperation);
+        completeVoiceOperation(voiceOperation, 'error');
+      }
       console.error("Error al crear tarea:", error.message);
     }
   }, []);
@@ -34,6 +77,9 @@ export function Home() {
     try {
       const data = await apiCall('/tasks');
       setTasks(data.data || data || []);
+      // El servidor acota la respuesta: si truncó, el usuario tiene que saberlo
+      // en vez de creer que esas son todas sus tareas.
+      setHasMoreTasks(Boolean(data?.pageInfo?.hasMore));
     } catch (error) {
       console.error("Error al obtener tareas:", error.message);
     }
@@ -42,6 +88,34 @@ export function Home() {
   useEffect(() => {
     fetchingTasks();
   }, []);
+
+  useEffect(() => {
+    // El Set se crea una sola vez y nunca se reasigna, así que capturarlo acá
+    // es equivalente a leer la ref en el cleanup y no arrastra la advertencia.
+    const pendingVoiceOperations = pendingVoiceOperationsRef.current;
+    voiceInstrumentationMountedRef.current = true;
+
+    return () => {
+      voiceInstrumentationMountedRef.current = false;
+      for (const voiceOperation of pendingVoiceOperations) {
+        completeVoiceOperation(voiceOperation, 'aborted');
+      }
+      pendingVoiceOperations.clear();
+      pendingVoiceCommitsRef.current = new WeakMap();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    for (const task of tasks) {
+      const voiceOperation = pendingVoiceCommitsRef.current.get(task);
+      if (!voiceOperation) continue;
+
+      recordVoicePerformanceEvent(voiceOperation, 'ui_task_committed');
+      completeVoiceOperation(voiceOperation, 'ok');
+      pendingVoiceCommitsRef.current.delete(task);
+      pendingVoiceOperationsRef.current.delete(voiceOperation);
+    }
+  }, [tasks]);
 
   const handleAddTask = (e) => {
     e.preventDefault();
@@ -72,14 +146,25 @@ export function Home() {
   };
 
   const deleteAllTasks = async () => {
-    try {
-      await Promise.all(tasks.map(task => 
-        apiCall(`/tasks/${task._id}`, { method: 'DELETE' })
-      ));
-      setTasks([]);
-      setShowDeleteAllModal(false);
-    } catch (error) {
-      console.error("Error al eliminar todas las tareas:", error.message);
+    const targetIds = tasks.map((task) => task._id);
+    const results = await Promise.allSettled(
+      targetIds.map((id) => apiCall(`/tasks/${id}`, { method: 'DELETE' }))
+    );
+    const deletedIds = new Set(
+      results.flatMap((result, index) =>
+        result.status === 'fulfilled' ? [targetIds[index]] : []
+      )
+    );
+    const failedCount = results.length - deletedIds.size;
+
+    setTasks((prev) => prev.filter((task) => !deletedIds.has(task._id)));
+    setShowDeleteAllModal(false);
+
+    if (failedCount > 0) {
+      console.error(`Fallaron ${failedCount} solicitudes de borrado de tareas.`);
+      window.alert(
+        `No se pudieron eliminar ${failedCount} de ${targetIds.length} tareas. Las tareas no eliminadas siguen visibles.`
+      );
     }
   };
 
@@ -142,6 +227,12 @@ export function Home() {
           </div>
 
           <div className="tasks-section">
+          {hasMoreTasks && (
+            <p className="tasks-truncated-notice">
+              Mostrando las {tasks.length} tareas más recientes. Tenés más tareas
+              guardadas que todavía no se muestran acá.
+            </p>
+          )}
           <div className="tasks-header">
             <h2 className="tasks-title">Tareas ({tasks.length})</h2>
             {tasks.length > 0 && (

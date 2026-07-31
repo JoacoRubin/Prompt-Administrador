@@ -13,6 +13,7 @@ export function Home() {
   const [newTaskText, setNewTaskText] = useState("");
   const [editingTask, setEditingTask] = useState(null);
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [hasMoreTasks, setHasMoreTasks] = useState(false);
   const pendingVoiceCommitsRef = useRef(new WeakMap());
   const pendingVoiceOperationsRef = useRef(new Set());
   const voiceInstrumentationMountedRef = useRef(true);
@@ -76,6 +77,9 @@ export function Home() {
     try {
       const data = await apiCall('/tasks');
       setTasks(data.data || data || []);
+      // El servidor acota la respuesta: si truncó, el usuario tiene que saberlo
+      // en vez de creer que esas son todas sus tareas.
+      setHasMoreTasks(Boolean(data?.pageInfo?.hasMore));
     } catch (error) {
       console.error("Error al obtener tareas:", error.message);
     }
@@ -86,14 +90,17 @@ export function Home() {
   }, []);
 
   useEffect(() => {
+    // El Set se crea una sola vez y nunca se reasigna, así que capturarlo acá
+    // es equivalente a leer la ref en el cleanup y no arrastra la advertencia.
+    const pendingVoiceOperations = pendingVoiceOperationsRef.current;
     voiceInstrumentationMountedRef.current = true;
 
     return () => {
       voiceInstrumentationMountedRef.current = false;
-      for (const voiceOperation of pendingVoiceOperationsRef.current) {
+      for (const voiceOperation of pendingVoiceOperations) {
         completeVoiceOperation(voiceOperation, 'aborted');
       }
-      pendingVoiceOperationsRef.current.clear();
+      pendingVoiceOperations.clear();
       pendingVoiceCommitsRef.current = new WeakMap();
     };
   }, []);
@@ -220,6 +227,12 @@ export function Home() {
           </div>
 
           <div className="tasks-section">
+          {hasMoreTasks && (
+            <p className="tasks-truncated-notice">
+              Mostrando las {tasks.length} tareas más recientes. Tenés más tareas
+              guardadas que todavía no se muestran acá.
+            </p>
+          )}
           <div className="tasks-header">
             <h2 className="tasks-title">Tareas ({tasks.length})</h2>
             {tasks.length > 0 && (

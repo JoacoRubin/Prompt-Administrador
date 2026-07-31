@@ -512,6 +512,16 @@ input:focus {
   margin-top: 2rem;
 }
 
+.tasks-truncated-notice {
+  background: #fff6e5;
+  border-left: 4px solid #f0a202;
+  color: #7a5200;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  margin-bottom: 1rem;
+  font-size: 0.95rem;
+}
+
 .tasks-header {
   display: flex;
   justify-content: space-between;

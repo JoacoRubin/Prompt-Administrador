@@ -24,7 +24,14 @@ describe('Índices de tareas [F3-004]', () => {
     expect(nombres).toContain('{"userId":1,"createdAt":-1}')
   })
 
-  it('no quedó el índice de un solo campo: el prefijo del compuesto lo cubre', async () => {
+  // OJO con el alcance de este test: corre sobre una base que nace vacía, donde
+  // el índice viejo nunca existió. Prueba que el SCHEMA ya no lo declara, NO que
+  // esté ausente en producción.
+  //
+  // En una base existente sigue estando: `autoIndex` de Mongoose crea índices
+  // pero nunca los borra. Eliminarlo es una migración explícita, y para eso está
+  // `scripts/migrate-task-indexes.mjs --apply --drop-legacy`.
+  it('el schema ya no declara el índice de un solo campo (base nueva)', async () => {
     const índices = await Task.collection.indexes()
     const nombres = índices.map((i) => JSON.stringify(i.key))
 

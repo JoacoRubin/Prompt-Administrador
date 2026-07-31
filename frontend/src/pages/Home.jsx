@@ -1,26 +1,68 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { Mic, Square, CheckCircle, XCircle, Trash2, Edit2 } from "lucide-react";
 import { apiCall, logout } from "../utils/auth";
 import { useSpeechRecognition } from "../hooks/useSpeechRecognition";
+import {
+  completeVoiceOperation,
+  recordVoicePerformanceEvent
+} from "../utils/voicePerformance";
 
 export function Home() {
   const [tasks, setTasks] = useState([]);
   const [newTaskText, setNewTaskText] = useState("");
   const [editingTask, setEditingTask] = useState(null);
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const pendingVoiceCommitsRef = useRef(new WeakMap());
+  const pendingVoiceOperationsRef = useRef(new Set());
+  const voiceInstrumentationMountedRef = useRef(true);
 
-  const addTask = useCallback(async (text) => {
+  const addTask = useCallback(async (text, voiceOperation) => {
     if (!text.trim()) return;
-    
+
+    if (voiceOperation) {
+      pendingVoiceOperationsRef.current.add(voiceOperation);
+      recordVoicePerformanceEvent(voiceOperation, 'tasks_post_started');
+    }
+
     try {
       const newTask = await apiCall('/tasks', {
         method: 'POST',
         body: JSON.stringify({ text: text.trim() })
       });
+
+      if (voiceOperation) {
+        recordVoicePerformanceEvent(
+          voiceOperation,
+          'tasks_post_finished'
+        );
+
+        const canCorrelateCommit = newTask !== null &&
+          (typeof newTask === 'object' || typeof newTask === 'function');
+
+        if (voiceInstrumentationMountedRef.current && canCorrelateCommit) {
+          pendingVoiceCommitsRef.current.set(newTask, voiceOperation);
+        } else {
+          pendingVoiceOperationsRef.current.delete(voiceOperation);
+          completeVoiceOperation(
+            voiceOperation,
+            voiceInstrumentationMountedRef.current ? 'error' : 'aborted'
+          );
+        }
+      }
+
       setTasks((prev) => [...prev, newTask]);
       setNewTaskText("");
     } catch (error) {
+      if (voiceOperation) {
+        recordVoicePerformanceEvent(
+          voiceOperation,
+          'tasks_post_finished',
+          'error'
+        );
+        pendingVoiceOperationsRef.current.delete(voiceOperation);
+        completeVoiceOperation(voiceOperation, 'error');
+      }
       console.error("Error al crear tarea:", error.message);
     }
   }, []);
@@ -42,6 +84,31 @@ export function Home() {
   useEffect(() => {
     fetchingTasks();
   }, []);
+
+  useEffect(() => {
+    voiceInstrumentationMountedRef.current = true;
+
+    return () => {
+      voiceInstrumentationMountedRef.current = false;
+      for (const voiceOperation of pendingVoiceOperationsRef.current) {
+        completeVoiceOperation(voiceOperation, 'aborted');
+      }
+      pendingVoiceOperationsRef.current.clear();
+      pendingVoiceCommitsRef.current = new WeakMap();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    for (const task of tasks) {
+      const voiceOperation = pendingVoiceCommitsRef.current.get(task);
+      if (!voiceOperation) continue;
+
+      recordVoicePerformanceEvent(voiceOperation, 'ui_task_committed');
+      completeVoiceOperation(voiceOperation, 'ok');
+      pendingVoiceCommitsRef.current.delete(task);
+      pendingVoiceOperationsRef.current.delete(voiceOperation);
+    }
+  }, [tasks]);
 
   const handleAddTask = (e) => {
     e.preventDefault();

@@ -72,14 +72,25 @@ export function Home() {
   };
 
   const deleteAllTasks = async () => {
-    try {
-      await Promise.all(tasks.map(task => 
-        apiCall(`/tasks/${task._id}`, { method: 'DELETE' })
-      ));
-      setTasks([]);
-      setShowDeleteAllModal(false);
-    } catch (error) {
-      console.error("Error al eliminar todas las tareas:", error.message);
+    const targetIds = tasks.map((task) => task._id);
+    const results = await Promise.allSettled(
+      targetIds.map((id) => apiCall(`/tasks/${id}`, { method: 'DELETE' }))
+    );
+    const deletedIds = new Set(
+      results.flatMap((result, index) =>
+        result.status === 'fulfilled' ? [targetIds[index]] : []
+      )
+    );
+    const failedCount = results.length - deletedIds.size;
+
+    setTasks((prev) => prev.filter((task) => !deletedIds.has(task._id)));
+    setShowDeleteAllModal(false);
+
+    if (failedCount > 0) {
+      console.error(`Fallaron ${failedCount} solicitudes de borrado de tareas.`);
+      window.alert(
+        `No se pudieron eliminar ${failedCount} de ${targetIds.length} tareas. Las tareas no eliminadas siguen visibles.`
+      );
     }
   };
 

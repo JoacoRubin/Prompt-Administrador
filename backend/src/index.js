@@ -90,7 +90,17 @@ server.use((req, res) => {
 // Crear servidor con soporte HTTPS si está configurado
 const httpServer = createSecureServer(server, config)
 
-httpServer.listen(config.port, () => {
-  console.log(`\n✅ Servidor corriendo en http://localhost:${config.port}\n`)
-  connectDb()
-})
+const startServer = async () => {
+  try {
+    await connectDb()
+
+    httpServer.listen(config.port, () => {
+      console.log(`\n✅ Servidor corriendo en http://localhost:${config.port}\n`)
+    })
+  } catch {
+    console.error("No se pudo iniciar el servidor: conexión a la base de datos fallida")
+    process.exitCode = 1
+  }
+}
+
+startServer()

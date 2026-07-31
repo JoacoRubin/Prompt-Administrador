@@ -10,8 +10,8 @@ Regla de esta fase: **sin medición no hay hallazgo.** Nada de lo que sigue se a
 |---|---|---|---|
 | F3-001 | Alto | Logger HTTP síncrono con retención ilimitada en disco | **Corregido** (`a258825`) |
 | F3-002 | — | Instrumentación del pipeline de voz | **Aplicado** (`041940b`) |
-| F3-003 | **Alto** | `GET /tasks` sin paginación: 47,3 MB y ~4,4 s de proceso ocupado | Abierto |
-| F3-004 | Medio | Falta índice compuesto `{ userId: 1, createdAt: -1 }` | Abierto |
+| F3-003 | **Alto** | `GET /tasks` sin paginación: 47,3 MB y ~4,4 s de proceso ocupado | **Corregido** (`76f74d5`) |
+| F3-004 | Medio | Falta índice compuesto `{ userId: 1, createdAt: -1 }` | **Corregido** (`cd7db55`) |
 | F3-005 | Medio | Bundle único de 253,91 kB sin code splitting | Abierto |
 | F3-006 | Medio | Cleanup incompleto de `SpeechRecognition` (leak de lifecycle) | Abierto |
 | F3-007 | Medio | `apiCall` sin `AbortController` ni timeout | Abierto |
@@ -69,11 +69,41 @@ La query **no falla** a 250.000 documentos. Se comprobó porque era la hipótesi
 
 Eso hace el problema *peor*, no mejor: no hay error que dispare una alerta. Sólo degradación silenciosa.
 
-### Fix propuesto
+### Fix aplicado (`76f74d5`)
 
-Paginación real en el contrato de `GET /tasks` — `limit` con techo del servidor y cursor por `createdAt`/`_id`. Es un **cambio de contrato de API**: el cliente hoy asume que recibe todo y hace `setTasks(data)` directo. Requiere tocar `Home.jsx` en la misma tanda.
+Tope del servidor, **no negociable por el cliente**: `limit` por defecto 200, máximo 500. Se pide un documento de más que el límite para saber si quedan tareas sin contar la colección, y se devuelve `pageInfo.hasMore`. El cliente muestra un aviso cuando la lista viene truncada, para que la ausencia de tareas no sea silenciosa.
 
 Alternativas descartadas: subir el límite del body no aplica (es respuesta, no request); comprimir baja bytes en red pero no el bloqueo de serialización, que es el costo dominante.
+
+### Medición después
+
+Misma base de 250.000 tareas, mismo proceso, comparando la query sin tope contra el endpoint HTTP real ya corregido:
+
+| | Antes | Después (`GET /tasks`) |
+|---|---:|---:|
+| Documentos devueltos | 250.000 | 200 |
+| Payload | 47,34 MB | **0,038 MB** |
+| Query | 2.542 ms | — |
+| `JSON.stringify` | 1.842 ms | — |
+| Proceso ocupado / HTTP completo | 4.384 ms | **12,1 ms** (p95 21,6 ms) |
+
+**1245 veces menos payload.** El tiempo de respuesta HTTP completo —que además incluye red local, routing, middleware y serialización— es menor que el 0,3% del tiempo que antes se iba sólo en ocupar el proceso.
+
+Comportamiento del tope, verificado:
+
+| Petición | Documentos | `hasMore` | HTTP mediana |
+|---|---:|---|---:|
+| `GET /tasks` | 200 | `true` | 12,1 ms |
+| `GET /tasks?limit=5000` | **500** | `true` | 16,0 ms |
+| `GET /tasks?limit=50` | 50 | `true` | 6,9 ms |
+
+Pedir 5000 devuelve 500: el máximo del servidor se respeta y el cliente no puede levantarlo.
+
+### Cambio de comportamiento, explícito
+
+La respuesta suma `pageInfo` y **ya no devuelve todas las tareas**. Se aplicó porque el único consumidor del endpoint es el frontend de este mismo repo, que se actualiza en el mismo commit. La colección Bruno de `prompt-utn/` es herramienta de desarrollo y no se ve afectada funcionalmente.
+
+**Lo que este fix NO resuelve:** sigue sin haber forma de acceder a las tareas más viejas que el tope. Eso es paginación por cursor con UI de "cargar más", y es una **feature**, no un fix de auditoría. Queda como recomendación, no como hallazgo abierto.
 
 ---
 
@@ -99,9 +129,29 @@ La conclusión intuitiva era "falta un índice, agregalo y volás". La medición
 
 Por eso el índice queda **Medio y no Alto**: hay que agregarlo —elimina trabajo real, y una vez que exista paginación pasa a ser el que sostiene el `limit` eficiente— pero no resuelve el problema y no debe venderse como que lo hace.
 
-### Fix propuesto
+### Fix aplicado (`cd7db55`)
 
-Reemplazar `taskSchema.index({ userId: 1 })` por `taskSchema.index({ userId: 1, createdAt: -1 })`. El índice de un solo campo queda cubierto por el prefijo del compuesto, así que no hace falta mantener ambos. Requiere build de índice en Atlas sobre la colección existente.
+`taskSchema.index({ userId: 1 })` reemplazado por `taskSchema.index({ userId: 1, createdAt: -1 })`. El índice de un solo campo queda cubierto por el prefijo del compuesto, así que no hace falta mantener ambos.
+
+### Medición después
+
+Verificado importando el **modelo real del repo** y llamando `Task.init()`, no una copia del schema:
+
+```
+Índices realmente creados por el schema del repo:
+  _id_                   ->  {"_id":1}
+  userId_1_createdAt_-1  ->  {"userId":1,"createdAt":-1}
+
+  1000 tareas | SORT: no | userId_1_createdAt_-1 | plan: FETCH <- IXSCAN
+ 10000 tareas | SORT: no | userId_1_createdAt_-1 | plan: FETCH <- IXSCAN
+ 50000 tareas | SORT: no | userId_1_createdAt_-1 | plan: FETCH <- IXSCAN
+```
+
+La etapa `SORT` desapareció en los tres tamaños y el índice compuesto es el único declarado.
+
+**Sobre los tiempos absolutos de esta corrida:** no son comparables uno a uno con la tabla de arriba, porque acá el 100% de los documentos pertenece al usuario consultado y en el A/B anterior era el 75%. La comparación metodológicamente válida es la tabla previa, donde se alternó el índice sobre **los mismos datos en el mismo proceso**. Lo que esta corrida prueba es lo estructural: el schema del repo genera el índice correcto y el plan ya no ordena en memoria.
+
+**Despliegue:** requiere build de índice en Atlas sobre la colección existente. Mongoose lo intenta al arrancar vía `autoIndex`; en producción conviene crearlo explícitamente y en segundo plano antes de desplegar.
 
 ---
 
@@ -198,11 +248,29 @@ Honestidad sobre los límites:
 - **Re-renders de React durante streaming.** No aplica en el sentido clásico: con `interimResults: false` no hay chunks parciales redibujando. Cada resultado final dispara un único `setTasks`.
 - **Web Vitals reales.** Requieren navegador y red controlada.
 
-## Qué hacer primero
+## Control de regresión
 
-Por relación impacto/esfuerzo, medido:
+Tras aplicar F3-003 y F3-004 se volvió a correr la batería completa de la revisión de Fases 0-2 contra el backend real:
 
-1. **F3-003 — paginar `GET /tasks`.** Es el único hallazgo Alto abierto de esta fase y el único que cambia el orden de magnitud. Cuesta un cambio de contrato coordinado cliente/servidor.
-2. **F3-004 — índice compuesto.** Barato, sin cambio de contrato, y es el que hace eficiente el `limit` de F3-003 una vez que exista. Hacerlo *junto* con el 1, no antes ni en su lugar.
-3. **F3-006 y F3-007 — lifecycle.** Corrigen pérdida de datos y silencio ante fallos, no velocidad.
-4. **F3-005 — code splitting.** Mejora real y acotada, pero no hay urgencia con 80 kB gzip.
+```
+16/16 verificaciones coincidieron con lo documentado.
+```
+
+Sin regresiones: F2-001 sigue bloqueando los cuatro vectores de inyección, F2-003 sigue devolviendo 429 tras 60 escrituras, el aislamiento IDOR sigue dando 404 en lectura, modificación y borrado cruzados, y el flujo legítimo de reset sigue en 200.
+
+Frontend: build de producción correcto y `eslint` de vuelta en **2 errores, 0 warnings**, idéntico al baseline de `main`. La advertencia que había introducido el commit de F3-002 se corrigió en el mismo commit de F3-003.
+
+## Qué queda y en qué orden
+
+Cerrados en esta fase: **F3-001**, **F3-003** y **F3-004**, más la instrumentación **F3-002**.
+
+Abiertos, por relación impacto/esfuerzo:
+
+1. **F3-006 — cleanup de `SpeechRecognition`.** Es el de mayor impacto entre los abiertos: hoy puede persistir una tarea después de que el usuario abandonó la pantalla. Corrige pérdida de datos, no velocidad.
+2. **F3-007 — `AbortController` y timeout en `apiCall`.** Va de la mano con el anterior: hoy una request estancada deja al usuario sin tarea, sin error y sin reintento.
+3. **F3-005 — code splitting.** Mejora real y acotada. Sin urgencia con 80,7 kB gzip.
+4. **F3-008 — timers de redirección.** Corrección de prolijidad.
+
+Recomendación fuera de hallazgo: **paginación por cursor con UI de "cargar más"**, para poder alcanzar las tareas anteriores al tope de F3-003. Es una feature de producto, no deuda de auditoría.
+
+Y lo que sigue siendo el número que falta: **la latencia real del pipeline de voz**. La instrumentación de F3-002 está aplicada y compilando, pero sin navegador no produce datos. Es el primer entregable de la Fase 4.

@@ -1,6 +1,19 @@
 // templates/email.js
 
-const errorEmailTemplate = (logObject) => {
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, character => ({
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;"
+})[character])
+
+const errorEmailTemplate = ({ timestamp, method, route, status, responseTime }) => {
+  const safeTimestamp = escapeHtml(timestamp)
+  const safeMethod = escapeHtml(method)
+  const safeRoute = escapeHtml(route)
+  const safeStatus = escapeHtml(status)
+  const safeResponseTime = escapeHtml(responseTime)
   return `
   <!DOCTYPE html>
   <html lang="es">
@@ -57,15 +70,14 @@ const errorEmailTemplate = (logObject) => {
         <h1>⚠️ Error en API Tasks</h1>
       </div>
       <div class="content">
-        <h2>Se ha detectado un error 500</h2>
+        <h2>Se ha detectado un error 5xx</h2>
         <p>Estimado gestor, la API ha registrado un fallo interno. Aquí están los detalles:</p>
         <div class="log-details">
-          <p><strong>Fecha:</strong> ${logObject.date}</p>
-          <p><strong>Método:</strong> ${logObject.method}</p>
-          <p><strong>Ruta:</strong> ${logObject.url}</p>
-          <p><strong>IP:</strong> ${logObject.ip}</p>
-          <p><strong>User-Agent:</strong> ${logObject.userAgent}</p>
-          <p><strong>Tiempo de respuesta:</strong> ${logObject.responseTime}</p>
+          <p><strong>Fecha:</strong> ${safeTimestamp}</p>
+          <p><strong>Método:</strong> ${safeMethod}</p>
+          <p><strong>Ruta:</strong> ${safeRoute}</p>
+          <p><strong>Status:</strong> ${safeStatus}</p>
+          <p><strong>Tiempo de respuesta:</strong> ${safeResponseTime} ms</p>
         </div>
         <p>Por favor, revisa el sistema para identificar la causa del error.</p>
       </div>

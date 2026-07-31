@@ -1,69 +1,45 @@
-import fs from "fs"
-import path from "path"
 import { sendEmail, getAdminEmail } from "../config/email.js"
 import { errorEmailTemplate } from "../templates/email.js"
 
-try {
-  process.loadEnvFile()
-} catch (error) {
-  // En producción el archivo .env no existe
-  console.log('No .env file found, using system environment variables')
-}
+const getSafeRoute = req => {
+  const routeTemplate = req.route?.path
 
-const logDir = path.join(process.cwd(), "log")
+  if (typeof routeTemplate === "string" && routeTemplate.length > 0) {
+    return routeTemplate
+  }
 
-// Validar o crear el directorio log/
-if (!fs.existsSync(logDir)) {
-  fs.mkdirSync(logDir, { recursive: true })
+  return "<unmatched>"
 }
 
 const logger = (tokens, req, res) => {
+  const status = Number(tokens.status(req, res))
+  const responseTime = Number(tokens["response-time"](req, res))
   const logObject = {
-    ip: tokens["remote-addr"](req, res),
-    user: tokens["remote-user"](req, res) || null,
-    date: tokens.date(req, res, "iso"),
+    timestamp: tokens.date(req, res, "iso"),
     method: tokens.method(req, res),
-    url: tokens.url(req, res),
-    httpVersion: tokens["http-version"](req, res),
-    status: Number(tokens.status(req, res)),
-    contentLength: tokens.res(req, res, "content-length"),
-    referrer: tokens.referrer(req, res) || null,
-    userAgent: tokens["user-agent"](req, res),
-    responseTime: tokens["response-time"](req, res) + " ms"
+    route: getSafeRoute(req),
+    status: Number.isFinite(status) ? status : null,
+    responseTime: Number.isFinite(responseTime) ? responseTime : null
   }
 
-  // Nombre del archivo por día
-  const fileName = path.join(logDir, `${new Date().toISOString().slice(0, 10)}.json`)
-
-  // Si el archivo no existe, lo inicializamos como un array vacío
-  if (!fs.existsSync(fileName)) {
-    fs.writeFileSync(fileName, "[]")
-  }
-
-  // Leer el contenido actual
-  const currentData = JSON.parse(fs.readFileSync(fileName, "utf8"))
-
-  // Agregar el nuevo log
-  currentData.push(logObject)
-
-  // Escribir de nuevo el archivo con el array actualizado
-  fs.writeFileSync(fileName, JSON.stringify(currentData, null, 2))
-
-  // 🚨 Enviar correo si el status es 500
-  if (logObject.status === 500) {
+  if (status >= 500 && status < 600) {
     const adminEmail = getAdminEmail()
+
     if (adminEmail) {
       sendEmail({
         to: adminEmail,
-        subject: "⚠️ Error 500 en API Tasks",
+        subject: "Error 5xx en API Tasks",
         html: errorEmailTemplate(logObject)
-      }).catch(error => {
-        console.error("Error enviando correo de error 500:", error)
+      }).catch(() => {
+        console.error(JSON.stringify({
+          timestamp: new Date().toISOString(),
+          event: "error_alert_email_failed"
+        }))
       })
     }
   }
 
-  return null
+  return JSON.stringify(logObject)
 }
 
 export { logger }

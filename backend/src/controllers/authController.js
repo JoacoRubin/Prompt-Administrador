@@ -246,24 +246,32 @@ const verifyEmail = async (req, res) => {
 
 const resetPassword = async (req, res) => {
   try {
+    if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body)) {
+      return res.status(400).json({
+        success: false,
+        error: "Token o nueva contraseña inválidos"
+      })
+    }
+
     const { token, newPassword } = req.body
 
-    if (!token || !newPassword) {
+    if (
+      typeof token !== 'string' ||
+      !/^[a-fA-F0-9]{64}$/.test(token) ||
+      typeof newPassword !== 'string' ||
+      newPassword.length < 6 ||
+      newPassword.length > 128
+    ) {
       return res.status(400).json({
         success: false,
-        error: "Token y nueva contraseña son obligatorios"
+        error: "Token o nueva contraseña inválidos"
       })
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({
-        success: false,
-        error: "La contraseña debe tener al menos 6 caracteres"
-      })
-    }
+    const normalizedToken = token.toLowerCase()
 
     const user = await User.findOne({
-      resetPasswordToken: token,
+      resetPasswordToken: normalizedToken,
       resetPasswordExpires: { $gt: Date.now() }
     })
 

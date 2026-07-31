@@ -40,12 +40,6 @@ server.use(customSecurityHeaders)
 //   server.use(forceHttpsMiddleware)
 // }
 
-// 🔒 Seguridad: Sanitización NoSQL injection
-server.use(mongoSanitization)
-
-// 🔒 Seguridad: Protección contra Parameter Pollution
-server.use(parameterPollutionProtection)
-
 // Configuración de CORS
 server.use(cors({
   origin: ['http://localhost:5173', 'http://127.0.0.1:5173', config.frontendUrl],
@@ -57,6 +51,12 @@ server.use(cors({
 // Parsing con límites de seguridad
 server.use(express.json({ limit: '10kb' }))
 server.use(express.urlencoded({ extended: true, limit: '10kb' }))
+
+// 🔒 Seguridad: Rechazo de operadores NoSQL después de parsear la entrada
+server.use(mongoSanitization)
+
+// 🔒 Seguridad: Protección contra Parameter Pollution
+server.use(parameterPollutionProtection)
 
 server.use(morgan(logger))
 

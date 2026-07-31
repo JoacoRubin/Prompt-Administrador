@@ -26,6 +26,11 @@ validateEnv()
 
 const server = express()
 
+if (process.env.RENDER === "true") {
+  // Cloudflare y el load balancer de Render agregan dos saltos de proxy.
+  server.set("trust proxy", 2)
+}
+
 // 🔒 Seguridad: Headers HTTP seguros (helmet)
 server.use(securityHeaders)
 server.use(customSecurityHeaders)

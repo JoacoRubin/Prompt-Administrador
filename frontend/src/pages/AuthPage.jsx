@@ -14,7 +14,40 @@ export function AuthPage() {
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [guestLoading, setGuestLoading] = useState(false);
   const navigate = useNavigate();
+
+  // Probar la app sin registrarse. El backend devuelve un token igual al del
+  // login, con un userId propio y descartable: por eso dos personas probando a
+  // la vez no se pisan, sin que el resto de la app sepa que existen invitados.
+  const handleGuest = async () => {
+    if (guestLoading) return;
+
+    setError('');
+    setGuestLoading(true);
+
+    try {
+      const response = await fetch(`${API_URL}/auth/guest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setError(data.error || 'No se pudo iniciar la sesión de prueba');
+        return;
+      }
+
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(data.user));
+      navigate('/mis-tareas');
+    } catch {
+      setError('Error de conexión con el servidor');
+    } finally {
+      setGuestLoading(false);
+    }
+  };
 
   const handleChange = (e) => {
     setFormData({
@@ -183,6 +216,25 @@ export function AuthPage() {
                 : isLogin ? 'Iniciar Sesión' : 'Registrarse'}
             </button>
           </form>
+
+          <div className="auth-guest">
+            <span className="auth-divider">o</span>
+            <button
+              type="button"
+              className="guest-button"
+              onClick={handleGuest}
+              disabled={guestLoading || loading}
+              // El texto visible cambia mientras carga; el nombre accesible no,
+              // para que el botón no se le "mueva" a un lector de pantalla.
+              aria-label="Probar sin cuenta"
+              aria-busy={guestLoading}
+            >
+              {guestLoading ? 'Creando sesión...' : '👀 Probar sin cuenta'}
+            </button>
+            <p className="guest-hint">
+              Sesión temporal y privada. Se borra sola y no se mezcla con la de nadie.
+            </p>
+          </div>
 
           {isLogin && (
             <div className="auth-links">

@@ -62,8 +62,14 @@ const addNewTask = async (req, res) => {
       return res.status(400).json({ success: false, error: "Error en la petición, data invalida" })
     }
 
-    // Asociar tarea al usuario logueado
-    const newTask = new Task({ text, userId: req.user.id })
+    // Asociar tarea al usuario logueado. Si es invitado, la tarea hereda el
+    // vencimiento de su cuenta: el TTL de Mongo no cascadea, así que sin esto
+    // las tareas sobrevivirían al usuario que las creó.
+    const newTask = new Task({
+      text,
+      userId: req.user.id,
+      expiresAt: req.user.guestExpiresAt ?? null
+    })
     const savedTask = await newTask.save()
     res.status(201).json(savedTask)
   } catch (e) {

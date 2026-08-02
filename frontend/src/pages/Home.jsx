@@ -8,6 +8,12 @@ import {
   recordVoicePerformanceEvent
 } from "../utils/voicePerformance";
 
+// Ventana de deduplicación. Dos altas con el MISMO texto más cerca que esto se
+// leen como un rebote (doble evento del reconocedor, doble submit del formulario)
+// y no como la intención real de crear dos veces la misma tarea. Es una red de
+// contención: la causa raíz de la duplicación por voz se corrige en el hook.
+const DUPLICATE_WINDOW_MS = 2000;
+
 export function Home() {
   const [tasks, setTasks] = useState([]);
   const [newTaskText, setNewTaskText] = useState("");
@@ -17,9 +23,22 @@ export function Home() {
   const pendingVoiceCommitsRef = useRef(new WeakMap());
   const pendingVoiceOperationsRef = useRef(new Set());
   const voiceInstrumentationMountedRef = useRef(true);
+  const lastCreatedRef = useRef({ text: null, at: 0 });
 
   const addTask = useCallback(async (text, voiceOperation) => {
-    if (!text.trim()) return;
+    const trimmed = text.trim();
+    if (!trimmed) return;
+
+    // La marca se escribe ANTES del await a propósito: si dos altas idénticas
+    // entran casi juntas, la segunda tiene que ver la marca de la primera
+    // aunque su POST todavía esté en vuelo.
+    const now = Date.now();
+    const last = lastCreatedRef.current;
+    if (last.text === trimmed && now - last.at < DUPLICATE_WINDOW_MS) {
+      if (voiceOperation) completeVoiceOperation(voiceOperation, 'aborted');
+      return;
+    }
+    lastCreatedRef.current = { text: trimmed, at: now };
 
     if (voiceOperation) {
       pendingVoiceOperationsRef.current.add(voiceOperation);
@@ -29,7 +48,7 @@ export function Home() {
     try {
       const newTask = await apiCall('/tasks', {
         method: 'POST',
-        body: JSON.stringify({ text: text.trim() })
+        body: JSON.stringify({ text: trimmed })
       });
 
       if (voiceOperation) {

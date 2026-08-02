@@ -18,11 +18,13 @@ class FakeSpeechRecognition {
     this.onend = null
     this.started = 0
     this.stopped = 0
+    this.aborted = 0
     FakeSpeechRecognition.instances.push(this)
   }
 
   start () { this.started += 1 }
   stop () { this.stopped += 1 }
+  abort () { this.aborted += 1 }
 
   /** @param {Array<{transcript: string, isFinal?: boolean}>} results */
   emitResult (results) {
@@ -198,10 +200,13 @@ describe('useSpeechRecognition', () => {
   // texto se normaliza mínimamente. Se testea lo que existe, no lo que sería
   // deseable que existiera.
   describe('normalización de la transcripción', () => {
+    // Un dictado completo = emitir el resultado Y terminar la sesión. El texto
+    // se entrega al final, no en cada evento.
     const dictar = (transcript) => {
       const { result } = renderHook(() => useSpeechRecognition({ onResult }))
       act(() => result.current.start())
       act(() => ultimaInstancia().emitResult([{ transcript }]))
+      act(() => ultimaInstancia().emitEnd())
       return onResult.mock.calls[0]?.[0]
     }
 
@@ -254,18 +259,40 @@ describe('useSpeechRecognition', () => {
   })
 
   describe('entrega de resultados', () => {
-    it('reenvía el resultado final una sola vez', () => {
+    it('entrega el texto al terminar la sesión, no en cada evento', () => {
       const { result } = renderHook(() => useSpeechRecognition({ onResult }))
 
       act(() => result.current.start())
       act(() => ultimaInstancia().emitResult([{ transcript: 'comprar pan' }]))
 
+      // Todavía nada: la sesión sigue abierta y puede llegar más texto.
+      expect(onResult).not.toHaveBeenCalled()
+
+      act(() => ultimaInstancia().emitEnd())
+
       expect(onResult).toHaveBeenCalledTimes(1)
+      expect(onResult).toHaveBeenCalledWith('Comprar pan.', expect.anything())
     })
 
-    // Hallazgo F1-016, Medio, abierto: el handler sólo mira el ÚLTIMO resultado
-    // del evento. Si llegan dos finales juntos, el primero se pierde.
-    it('[F1-016 abierto] pierde resultados cuando el evento trae más de uno', () => {
+    // ESTE es el bug reportado. Con continuous = true, Web Speech emite varios
+    // resultados FINALES por dictado, uno por segmento. Antes cada evento creaba
+    // su propia tarea: decir "hola cómo estás" generaba cuatro tareas rotas.
+    it('un dictado partido en varios eventos crea UNA sola tarea', () => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+
+      act(() => result.current.start())
+      act(() => ultimaInstancia().emitResult([{ transcript: 'hola' }]))
+      act(() => ultimaInstancia().emitResult([{ transcript: 'cómo estás' }]))
+      act(() => ultimaInstancia().emitEnd())
+
+      expect(onResult).toHaveBeenCalledTimes(1)
+      expect(onResult).toHaveBeenCalledWith('Hola cómo estás.', expect.anything())
+    })
+
+    // F1-016 CORREGIDO: antes el handler sólo miraba el ÚLTIMO resultado del
+    // evento y perdía el resto. Ahora recorre desde `resultIndex` y no descarta
+    // nada de lo que el usuario dijo.
+    it('[F1-016 corregido] conserva todos los resultados de un mismo evento', () => {
       const { result } = renderHook(() => useSpeechRecognition({ onResult }))
 
       act(() => result.current.start())
@@ -273,28 +300,94 @@ describe('useSpeechRecognition', () => {
         { transcript: 'comprar leche' },
         { transcript: 'llamar al médico' }
       ]))
+      act(() => ultimaInstancia().emitEnd())
 
       expect(onResult).toHaveBeenCalledTimes(1)
-      expect(onResult).toHaveBeenCalledWith('Llamar al médico.', expect.anything())
+      expect(onResult).toHaveBeenCalledWith(
+        'Comprar leche llamar al médico.',
+        expect.anything()
+      )
+    })
+
+    it('ignora los resultados que todavía no son finales', () => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+
+      act(() => result.current.start())
+      act(() => ultimaInstancia().emitResult([{ transcript: 'compr', isFinal: false }]))
+      act(() => ultimaInstancia().emitResult([{ transcript: 'comprar pan' }]))
+      act(() => ultimaInstancia().emitEnd())
+
+      expect(onResult).toHaveBeenCalledTimes(1)
+      expect(onResult).toHaveBeenCalledWith('Comprar pan.', expect.anything())
+    })
+
+    it('una sesión sin nada dictado no entrega resultado', () => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+
+      act(() => result.current.start())
+      act(() => ultimaInstancia().emitEnd())
+
+      expect(onResult).not.toHaveBeenCalled()
+    })
+
+    it('no arrastra lo dictado de una sesión a la siguiente', () => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+
+      act(() => result.current.start())
+      act(() => ultimaInstancia().emitResult([{ transcript: 'primera tarea' }]))
+      act(() => ultimaInstancia().emitEnd())
+
+      act(() => result.current.start())
+      act(() => ultimaInstancia().emitResult([{ transcript: 'segunda tarea' }]))
+      act(() => ultimaInstancia().emitEnd())
+
+      expect(onResult).toHaveBeenCalledTimes(2)
+      expect(onResult).toHaveBeenNthCalledWith(1, 'Primera tarea.', expect.anything())
+      expect(onResult).toHaveBeenNthCalledWith(2, 'Segunda tarea.', expect.anything())
+    })
+
+    it('descarta lo acumulado si la sesión termina en error', () => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      act(() => result.current.start())
+      act(() => ultimaInstancia().emitResult([{ transcript: 'a medio decir' }]))
+      act(() => ultimaInstancia().emitError('network'))
+      act(() => ultimaInstancia().emitEnd())
+
+      expect(onResult).not.toHaveBeenCalled()
     })
   })
 
   describe('limpieza al desmontar', () => {
-    it('detiene el reconocedor', () => {
+    // abort() corta de inmediato. stop() intentaría emitir un último resultado,
+    // que es justo lo que no se quiere al abandonar la pantalla.
+    it('aborta el reconocedor en vez de detenerlo', () => {
       const { result, unmount } = renderHook(() => useSpeechRecognition({ onResult }))
 
       act(() => result.current.start())
       const rec = ultimaInstancia()
       unmount()
 
-      expect(rec.stopped).toBeGreaterThanOrEqual(1)
+      expect(rec.aborted).toBe(1)
+      expect(rec.stopped).toBe(0)
     })
 
-    // Hallazgo F3-006 / F1-018, Medio, abierto: el cleanup llama stop() pero no
-    // desconecta los handlers ni anula la ref. stop() intenta emitir un último
-    // resultado, así que un evento tardío todavía ejecuta onResult y puede
-    // persistir una tarea después de que el usuario abandonó la pantalla.
-    it('[F3-006 abierto] un resultado tardío tras desmontar todavía llama a onResult', () => {
+    it('cae en stop() si el navegador no expone abort()', () => {
+      const { result, unmount } = renderHook(() => useSpeechRecognition({ onResult }))
+
+      act(() => result.current.start())
+      const rec = ultimaInstancia()
+      rec.abort = undefined
+      unmount()
+
+      expect(rec.stopped).toBe(1)
+    })
+
+    // F3-006 CORREGIDO: el cleanup ahora desconecta los handlers antes de
+    // cortar, así que un resultado tardío no puede persistir una tarea fantasma
+    // en una pantalla que el usuario ya abandonó.
+    it('[F3-006 corregido] un resultado tardío tras desmontar ya no llama a onResult', () => {
       const { result, unmount } = renderHook(() => useSpeechRecognition({ onResult }))
 
       act(() => result.current.start())
@@ -302,10 +395,9 @@ describe('useSpeechRecognition', () => {
       unmount()
 
       act(() => rec.emitResult([{ transcript: 'tarea fantasma' }]))
+      act(() => rec.emitEnd())
 
-      // Llega igual, y encima sin handle de medición: el cleanup ya lo anuló.
-      // O sea que la tarea fantasma se crearía fuera de toda instrumentación.
-      expect(onResult).toHaveBeenCalledWith('Tarea fantasma.', null)
+      expect(onResult).not.toHaveBeenCalled()
     })
   })
 })

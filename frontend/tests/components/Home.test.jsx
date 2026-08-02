@@ -16,12 +16,14 @@ class FakeSpeechRecognition {
     FakeSpeechRecognition.instances.push(this)
   }
   start () { this.started += 1 }
-  stop () {}
+  stop () { this.onend?.() }
+  abort () {}
   emitResult (transcript) {
     const alternativas = [{ transcript }]
     alternativas.isFinal = true
     this.onresult?.({ results: [alternativas], resultIndex: 0 })
   }
+  emitEnd () { this.onend?.() }
 }
 
 const enUnaHora = () => Math.floor(Date.now() / 1000) + 3600
@@ -154,8 +156,60 @@ describe('Home', () => {
 
       const rec = FakeSpeechRecognition.instances.at(-1)
       rec.emitResult('comprar leche')
+      rec.emitEnd()
 
       expect(await screen.findByText('Comprar leche.')).toBeInTheDocument()
+    })
+
+    // El bug reportado: "hola cómo estás" creaba cuatro tareas fragmentadas
+    // porque cada resultado del reconocedor disparaba su propio POST.
+    it('un dictado partido en varios eventos crea UNA sola tarea', async () => {
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      const user = userEvent.setup()
+      await user.click(screen.getByTitle('Iniciar grabación'))
+
+      const rec = FakeSpeechRecognition.instances.at(-1)
+      rec.emitResult('hola')
+      rec.emitResult('cómo estás')
+      rec.emitEnd()
+
+      expect(await screen.findByText('Hola cómo estás.')).toBeInTheDocument()
+      expect(screen.getByText('Tareas (1)')).toBeInTheDocument()
+    })
+
+    it('no crea nada hasta que el dictado termina', async () => {
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      const user = userEvent.setup()
+      await user.click(screen.getByTitle('Iniciar grabación'))
+      FakeSpeechRecognition.instances.at(-1).emitResult('comprar pan')
+
+      await new Promise((r) => setTimeout(r, 50))
+      expect(screen.getByText(/No hay tareas aún/)).toBeInTheDocument()
+    })
+
+    it('no repite una tarea idéntica dictada dos veces seguidas', async () => {
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      const user = userEvent.setup()
+      const rec = FakeSpeechRecognition.instances.at(-1)
+
+      await user.click(screen.getByTitle('Iniciar grabación'))
+      rec.emitResult('comprar leche')
+      rec.emitEnd()
+      expect(await screen.findByText('Comprar leche.')).toBeInTheDocument()
+
+      await user.click(screen.getByTitle('Iniciar grabación'))
+      rec.emitResult('comprar leche')
+      rec.emitEnd()
+
+      await new Promise((r) => setTimeout(r, 50))
+      expect(screen.getAllByText('Comprar leche.')).toHaveLength(1)
+      expect(screen.getByText('Tareas (1)')).toBeInTheDocument()
     })
 
     it('el botón de micrófono cambia de estado al grabar', async () => {
@@ -174,7 +228,9 @@ describe('Home', () => {
 
       const user = userEvent.setup()
       await user.click(screen.getByTitle('Iniciar grabación'))
-      FakeSpeechRecognition.instances.at(-1).emitResult('a')
+      const rec = FakeSpeechRecognition.instances.at(-1)
+      rec.emitResult('a')
+      rec.emitEnd()
 
       await new Promise((r) => setTimeout(r, 50))
       expect(screen.getByText(/No hay tareas aún/)).toBeInTheDocument()

@@ -5,6 +5,15 @@ test.describe('Recorrido de dictado por voz', () => {
     await installFakeRecognition(page)
   })
 
+  // La tarea se crea al TERMINAR el dictado, no en cada resultado del
+  // reconocedor. Por eso todos estos recorridos cierran la sesión con el botón
+  // de parar, igual que hace una persona.
+  const dictarYTerminar = async (page, texto) => {
+    await page.getByTitle('Iniciar grabación').click()
+    await page.evaluate((t) => window.__dictar(t), texto)
+    await page.getByTitle('Detener grabación').click()
+  }
+
   test('login, dictado, tarea creada y persistida en la base', async ({ page }) => {
     await registrarEIniciarSesion(page)
 
@@ -14,6 +23,7 @@ test.describe('Recorrido de dictado por voz', () => {
     await expect(page.getByTitle('Detener grabación')).toBeVisible()
 
     await page.evaluate(() => window.__dictar('comprar leche en el supermercado'))
+    await page.getByTitle('Detener grabación').click()
 
     // El texto se normaliza: mayúscula inicial y punto final.
     await expect(page.getByText('Comprar leche en el supermercado.')).toBeVisible()
@@ -24,14 +34,29 @@ test.describe('Recorrido de dictado por voz', () => {
     await expect(page.getByText('Comprar leche en el supermercado.')).toBeVisible()
   })
 
-  test('varios dictados seguidos se acumulan', async ({ page }) => {
+  // Regresión del bug reportado: decir "hola cómo estás" creaba cuatro tareas
+  // fragmentadas porque cada resultado del reconocedor disparaba su propio POST.
+  test('un dictado partido en varios resultados crea UNA sola tarea', async ({ page }) => {
     await registrarEIniciarSesion(page)
 
     await page.getByTitle('Iniciar grabación').click()
-    await page.evaluate(() => window.__dictar('primera tarea dictada'))
+    await page.evaluate(() => {
+      window.__dictar('hola')
+      window.__dictar('cómo estás')
+    })
+    await page.getByTitle('Detener grabación').click()
+
+    await expect(page.getByText('Hola cómo estás.')).toBeVisible()
+    await expect(page.getByText('Tareas (1)')).toBeVisible()
+  })
+
+  test('varios dictados seguidos se acumulan', async ({ page }) => {
+    await registrarEIniciarSesion(page)
+
+    await dictarYTerminar(page, 'primera tarea dictada')
     await expect(page.getByText('Primera tarea dictada.')).toBeVisible()
 
-    await page.evaluate(() => window.__dictar('segunda tarea dictada'))
+    await dictarYTerminar(page, 'segunda tarea dictada')
     await expect(page.getByText('Segunda tarea dictada.')).toBeVisible()
 
     await expect(page.getByText('Tareas (2)')).toBeVisible()
@@ -40,12 +65,11 @@ test.describe('Recorrido de dictado por voz', () => {
   test('un dictado demasiado corto no crea nada y no rompe la pantalla', async ({ page }) => {
     await registrarEIniciarSesion(page)
 
-    await page.getByTitle('Iniciar grabación').click()
-    await page.evaluate(() => window.__dictar('a'))
+    await dictarYTerminar(page, 'a')
 
     await expect(page.getByText(/No hay tareas aún/)).toBeVisible()
     // La interfaz sigue usable: se puede seguir dictando.
-    await page.evaluate(() => window.__dictar('ahora sí una tarea'))
+    await dictarYTerminar(page, 'ahora sí una tarea')
     await expect(page.getByText('Ahora sí una tarea.')).toBeVisible()
   })
 
@@ -120,6 +144,7 @@ test.describe('Pérdida de conexión', () => {
 
     await page.getByTitle('Iniciar grabación').click()
     await page.evaluate(() => window.__dictar('tarea que se va a perder'))
+    await page.getByTitle('Detener grabación').click()
 
     await page.waitForTimeout(500)
 
@@ -139,11 +164,14 @@ test.describe('Pérdida de conexión', () => {
 
     await page.getByTitle('Iniciar grabación').click()
     await page.evaluate(() => window.__dictar('primer intento fallido'))
+    await page.getByTitle('Detener grabación').click()
     await page.waitForTimeout(300)
     await expect(page.getByText(/No hay tareas aún/)).toBeVisible()
 
     cortar = false
+    await page.getByTitle('Iniciar grabación').click()
     await page.evaluate(() => window.__dictar('segundo intento con red'))
+    await page.getByTitle('Detener grabación').click()
     await expect(page.getByText('Segundo intento con red.')).toBeVisible()
   })
 })

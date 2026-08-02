@@ -20,7 +20,23 @@ export const makeTask = (text, overrides = {}) => ({
   ...overrides
 })
 
+/** JWT con forma real: la app decodifica el payload y compara `exp` antes de guardarlo. */
+const b64 = (obj) => btoa(JSON.stringify(obj)).replace(/=+$/, '')
+export const makeToken = (payload = {}) => `${b64({ alg: 'HS256' })}.${b64({
+  id: 'user-1',
+  exp: Math.floor(Date.now() / 1000) + 3600,
+  ...payload
+})}.firma`
+
 export const handlers = [
+  http.post(`${API}/auth/guest`, () => HttpResponse.json({
+    success: true,
+    message: 'Sesión de invitado creada',
+    token: makeToken({ id: 'guest-1', isGuest: true }),
+    user: { id: 'guest-1', username: 'invitado-abc12345', isGuest: true }
+  }, { status: 201 })),
+
+
   http.get(`${API}/tasks`, () => HttpResponse.json({
     success: true,
     data: db.tasks,

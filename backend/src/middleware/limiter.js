@@ -25,6 +25,29 @@ const createAuthLimiter = ({
   }
 })
 
+/**
+ * Límite propio, más estricto que el de /auth, para la creación de invitados.
+ *
+ * /auth/login y /auth/register exigen credenciales o un email válido; /auth/guest
+ * no exige nada. Sin un tope propio, cada request es un usuario nuevo en la base
+ * gratis. 10 por hora alcanzan de sobra para cualquier persona que prueba la app.
+ */
+const createGuestLimiter = ({
+  windowMs = 60 * 60 * 1000,
+  limit = desdeEnv('GUEST_RATE_LIMIT_MAX', 10)
+} = {}) => rateLimit({
+  windowMs,
+  limit,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({
+      success: false,
+      error: "Demasiadas sesiones de invitado desde esta red, por favor, intentalo luego"
+    })
+  }
+})
+
 const TASK_WRITE_METHODS = new Set(["POST", "PATCH", "DELETE"])
 
 const createTaskWriteLimiter = ({
@@ -45,4 +68,4 @@ const createTaskWriteLimiter = ({
   }
 })
 
-export { createAuthLimiter, createTaskWriteLimiter }
+export { createAuthLimiter, createGuestLimiter, createTaskWriteLimiter }

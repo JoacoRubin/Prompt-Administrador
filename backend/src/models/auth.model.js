@@ -16,9 +16,12 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true
     },
+    // Un invitado no tiene contraseña porque nunca vuelve a autenticarse: recibe
+    // su token en el mismo acto de creación. La cuenta sin hash es inalcanzable
+    // desde /auth/login, que la rechaza explícitamente.
     password: {
       type: String,
-      required: true
+      required: function () { return !this.isGuest }
     },
     resetPasswordToken: {
       type: String,
@@ -35,6 +38,16 @@ const userSchema = new mongoose.Schema(
     verificationToken: {
       type: String,
       default: null
+    },
+    isGuest: {
+      type: Boolean,
+      default: false
+    },
+    // Sólo lo llevan los invitados. Un usuario registrado lo deja en null y el
+    // TTL lo ignora: Mongo sólo vence documentos donde el campo ES una fecha.
+    expiresAt: {
+      type: Date,
+      default: null
     }
   },
   {
@@ -42,6 +55,10 @@ const userSchema = new mongoose.Schema(
     versionKey: false
   }
 )
+
+// TTL: Mongo borra el documento cuando `expiresAt` queda en el pasado. Es lo que
+// evita que las pruebas anónimas se acumulen en la base para siempre.
+userSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
 
 const User = mongoose.model("User", userSchema)
 

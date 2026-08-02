@@ -10,7 +10,7 @@ import { config } from "./config/env.js"
 import { taskRouter } from "./routes/taskRouter.js"
 import { authRouter } from "./routes/authRouter.js"
 import { logger } from "./middleware/logger.js"
-import { createAuthLimiter, createTaskWriteLimiter } from "./middleware/limiter.js"
+import { createAuthLimiter, createGuestLimiter, createTaskWriteLimiter } from "./middleware/limiter.js"
 import { authMiddleware } from "./middleware/auth.js"
 import {
   securityHeaders,
@@ -23,9 +23,10 @@ import {
  * @param {object} [options]
  * @param {boolean} [options.logging] Registro HTTP por morgan. Se apaga en tests para no ensuciar la salida.
  * @param {object} [options.authLimit] Override de la ventana/límite de /auth.
+ * @param {object} [options.guestLimit] Override de la ventana/límite de /auth/guest.
  * @param {object} [options.taskWriteLimit] Override de la ventana/límite de escrituras de tareas.
  */
-export const createApp = ({ logging = true, authLimit, taskWriteLimit } = {}) => {
+export const createApp = ({ logging = true, authLimit, guestLimit, taskWriteLimit } = {}) => {
   const server = express()
 
   if (process.env.RENDER === "true") {
@@ -77,6 +78,9 @@ export const createApp = ({ logging = true, authLimit, taskWriteLimit } = {}) =>
     })
   })
 
+  // Va montado ANTES del router para que el tope de invitados se evalúe primero.
+  // Ambos límites aplican sobre /auth/guest; el más estricto muerde antes.
+  server.use("/auth/guest", createGuestLimiter(guestLimit))
   server.use("/auth", createAuthLimiter(authLimit), authRouter)
   server.use("/tasks", authMiddleware, createTaskWriteLimiter(taskWriteLimit), taskRouter)
 

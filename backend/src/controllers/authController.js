@@ -6,6 +6,69 @@ import crypto from "crypto"
 import { sendEmail } from "../config/email.js"
 import { resetPasswordEmailTemplate } from "../templates/email.js"
 
+// Cuánto vive una sesión de invitado. El token dura lo mismo que la cuenta:
+// alargarlo dejaría al usuario adentro de una cuenta que ya no existe, y
+// acortarlo lo echaría en mitad de la prueba. Es un valor deliberado, no un
+// default: la cuenta no guarda nada de valor y se autodestruye.
+const GUEST_TTL_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Crea una identidad efímera para probar la app sin registrarse.
+ *
+ * No lee NADA del body a propósito. Si el cliente pudiera elegir username, email
+ * o `isGuest`, esto dejaría de ser una puerta de prueba y sería un registro
+ * anónimo sin validaciones.
+ */
+const createGuest = async (req, res) => {
+  try {
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + GUEST_TTL_MS)
+
+    const guest = new User({
+      username: `invitado-${id.slice(0, 8)}`,
+      // Dominio reservado por RFC 2606: nunca resuelve, nunca recibe correo.
+      email: `${id}@guest.invalid`,
+      isGuest: true,
+      isVerified: true,
+      expiresAt
+    })
+    await guest.save()
+
+    const token = jwt.sign(
+      {
+        id: guest._id,
+        username: guest.username,
+        email: guest.email,
+        isGuest: true,
+        // Viaja en el token para que las tareas que cree hereden el mismo
+        // vencimiento sin volver a consultar la colección de usuarios.
+        guestExpiresAt: expiresAt.toISOString()
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: GUEST_TTL_MS / 1000 }
+    )
+
+    return res.status(201).json({
+      success: true,
+      message: "Sesión de invitado creada",
+      token,
+      user: {
+        id: guest._id,
+        username: guest.username,
+        email: guest.email,
+        isGuest: true,
+        expiresAt
+      }
+    })
+  } catch (error) {
+    console.error("Error en /auth/guest:", error)
+    return res.status(500).json({
+      success: false,
+      error: "Error interno del servidor"
+    })
+  }
+}
+
 const register = async (req, res) => {
   try {
     const { username, email, password } = req.body
@@ -97,6 +160,15 @@ const login = async (req, res) => {
     // Buscar usuario por email
     const user = await User.findOne({ email })
     if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Credenciales inválidas"
+      })
+    }
+
+    // Una cuenta de invitado no tiene hash. No alcanza con confiar en que
+    // bcrypt.compare falle contra un hash ausente: se corta acá, explícito.
+    if (user.isGuest || !user.password) {
       return res.status(401).json({
         success: false,
         error: "Credenciales inválidas"
@@ -302,4 +374,4 @@ const resetPassword = async (req, res) => {
   }
 }
 
-export { login, register, forgotPassword, resetPassword, verifyEmail }
+export { login, register, createGuest, forgotPassword, resetPassword, verifyEmail }

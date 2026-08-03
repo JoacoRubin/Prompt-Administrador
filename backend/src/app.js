@@ -11,6 +11,7 @@ import { taskRouter } from "./routes/taskRouter.js"
 import { authRouter } from "./routes/authRouter.js"
 import { logger } from "./middleware/logger.js"
 import { createProxyChainProbe } from "./middleware/proxyChain.js"
+import { ensureBodyObject, jsonErrorHandler } from "./middleware/errorContract.js"
 import { createAuthLimiter, createGuestLimiter, createTaskWriteLimiter } from "./middleware/limiter.js"
 import { authMiddleware } from "./middleware/auth.js"
 import {
@@ -68,6 +69,11 @@ export const createApp = ({ logging = true, authLimit, guestLimit, taskWriteLimi
   // Parsing con límites de seguridad
   server.use(express.json({ limit: '10kb' }))
   server.use(express.urlencoded({ extended: true, limit: '10kb' }))
+
+  // Va INMEDIATAMENTE después de los parsers: si se monta más abajo, el fallo
+  // de parseo ya salió como HTML por el handler por defecto de Express (F1-005).
+  server.use(jsonErrorHandler)
+  server.use(ensureBodyObject)
 
   // 🔒 Seguridad: Rechazo de operadores NoSQL después de parsear la entrada
   server.use(mongoSanitization)

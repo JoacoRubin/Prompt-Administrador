@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
 
@@ -14,6 +14,12 @@ function ResetPassword() {
   const [loading, setLoading] = useState(false)
   const navigate = useNavigate()
   const { token } = useParams()
+  // El timer nace en el submit, no en un efecto, así que se guarda en una ref
+  // para poder cancelarlo al desmontar. Sin esto la redirección dispara igual y
+  // saca a la persona de donde esté sin que lo haya pedido (F3-008).
+  const redireccionRef = useRef(null)
+
+  useEffect(() => () => clearTimeout(redireccionRef.current), [])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -43,7 +49,7 @@ function ResetPassword() {
 
       if (response.ok) {
         setMessage(data.message || 'Contraseña actualizada correctamente')
-        setTimeout(() => navigate('/auth'), 2000)
+        redireccionRef.current = setTimeout(() => navigate('/auth'), 2000)
       } else {
         setError(data.error || 'Error al actualizar la contraseña')
       }

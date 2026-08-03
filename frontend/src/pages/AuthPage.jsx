@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
+import { decodeTokenPayload } from "../utils/auth";
 
 const API_URL = import.meta.env.VITE_API_URL;
 
@@ -81,9 +82,12 @@ export function AuthPage() {
         if (isLogin) {
           // Validar que el token sea válido antes de guardarlo
           try {
-            const payload = JSON.parse(atob(data.token.split('.')[1]));
+            // Mismo decoder que `isTokenValid`: antes cada camino resolvía el
+            // base64url a mano y los dos fallaban igual ante '-' o '_' (F1-023).
+            const payload = decodeTokenPayload(data.token);
+            if (!payload) throw new Error('Token malformado');
             const currentTime = Math.floor(Date.now() / 1000);
-            
+
             if (payload.exp && payload.exp < currentTime) {
               setError('Token recibido inválido. Por favor, intenta nuevamente.');
               return;
@@ -229,7 +233,7 @@ export function AuthPage() {
               aria-label="Probar sin cuenta"
               aria-busy={guestLoading}
             >
-              {guestLoading ? 'Creando sesión...' : '👀 Probar sin cuenta'}
+              {guestLoading ? 'Creando sesión...' : 'Probar sin cuenta'}
             </button>
             <p className="guest-hint">
               Sesión temporal y privada. Se borra sola y no se mezcla con la de nadie.

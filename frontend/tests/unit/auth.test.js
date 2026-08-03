@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { getAuthHeaders, isTokenValid, isAuthenticated, apiCall, logout, API_TIMEOUT_MS } from '../../src/utils/auth.js'
+import { getAuthHeaders, isTokenValid, isAuthenticated, apiCall, logout, API_TIMEOUT_MS, decodeTokenPayload } from '../../src/utils/auth.js'
 import { server, db, makeTask, API } from '../mocks/server.js'
 import { http, HttpResponse } from 'msw'
 
@@ -46,9 +46,11 @@ describe('isTokenValid', () => {
     expect(isTokenValid()).toBe(true)
   })
 
-  // Hallazgo F1-023, Medio, abierto. El JWT usa base64url, pero el cliente
-  // pasa el payload directo a atob. Un payload con '-' o '_' revienta.
-  it('[F1-023 abierto] falla con un payload base64url que contiene - o _', () => {
+  // F1-023 CORREGIDO. El JWT usa base64url, pero el cliente pasaba el payload
+  // directo a `atob`, que sólo entiende base64 clásico. Un payload con '-' o
+  // '_' —que aparece según los bytes del username— reventaba, y el cliente
+  // rechazaba un token que el servidor consideraba válido.
+  it('[F1-023 corregido] acepta un payload base64url que contiene - o _', () => {
     // btoa sólo acepta Latin1, así que primero se pasa el JSON a bytes UTF-8.
     // Es exactamente lo que le falta al cliente para decodificar bien.
     const aBase64 = (obj) =>
@@ -74,8 +76,54 @@ describe('isTokenValid', () => {
 
     localStorage.setItem('token', `header.${base64url}.firma`)
 
-    // Hoy el cliente rechaza un token que el servidor considera válido.
-    expect(isTokenValid()).toBe(false)
+    // El cliente ya no rechaza un token que el servidor considera válido.
+    expect(isTokenValid()).toBe(true)
+    expect(localStorage.getItem('token')).not.toBeNull()
+  })
+})
+
+// El decoder vive aparte porque lo usan dos caminos distintos —`isTokenValid` y
+// la pantalla de login— y antes cada uno lo resolvía a mano con `atob`.
+describe('decodeTokenPayload [F1-023]', () => {
+  const aBase64Url = (obj) =>
+    btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(obj))))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+  it('decodifica un payload simple', () => {
+    const token = `h.${aBase64Url({ id: '1', username: 'ana' })}.f`
+
+    expect(decodeTokenPayload(token)).toEqual({ id: '1', username: 'ana' })
+  })
+
+  // btoa/atob trabajan sobre Latin1: sin TextDecoder, un nombre con acentos o
+  // emoji se decodifica como bytes sueltos y sale texto roto.
+  it.each([
+    ['acentos', 'José Ñoño'],
+    ['emoji', 'ana 😀'],
+    ['no latino', 'अनन्या'],
+    ['mezcla', '¿Ana? 😀 Ñ']
+  ])('preserva un username con %s', (_label, username) => {
+    const token = `h.${aBase64Url({ id: '1', username })}.f`
+
+    expect(decodeTokenPayload(token).username).toBe(username)
+  })
+
+  it('resuelve el padding que base64url omite', () => {
+    // Un payload cuya longitud en base64 no es múltiplo de 4 sin el relleno.
+    const token = `h.${aBase64Url({ a: 1 })}.f`
+
+    expect(decodeTokenPayload(token)).toEqual({ a: 1 })
+  })
+
+  it.each([
+    ['sin puntos', 'no-es-un-jwt'],
+    ['payload vacío', 'h..f'],
+    ['payload no base64', 'h.!!!.f'],
+    ['payload no JSON', `h.${btoa('esto no es json')}.f`],
+    ['string vacío', ''],
+    ['no es string', null]
+  ])('devuelve null ante un token inválido: %s', (_label, token) => {
+    expect(decodeTokenPayload(token)).toBeNull()
   })
 })
 

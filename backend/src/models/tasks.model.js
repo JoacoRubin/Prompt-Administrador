@@ -3,7 +3,18 @@
 import mongoose from 'mongoose'
 
 const taskSchema = new mongoose.Schema({
-  text: { type: String, required: true, },
+  // `trim` normaliza en un solo lugar, y el validador rechaza lo que queda
+  // vacío después de recortar: "   " no es una tarea, es basura con forma de
+  // tarea. El `required` solo no alcanzaba porque la cadena no está vacía (F1-006).
+  text: {
+    type: String,
+    required: true,
+    trim: true,
+    validate: {
+      validator: (valor) => typeof valor === 'string' && valor.trim().length > 0,
+      message: 'El texto de la tarea no puede estar vacío'
+    }
+  },
   userId: { type: mongoose.Schema.Types.ObjectId, required: true },
   done: { type: Boolean, default: false },
   // Copia del vencimiento del invitado dueño de la tarea. El TTL de Mongo NO

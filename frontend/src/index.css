@@ -520,6 +520,12 @@ input:focus {
   50% { opacity: 0.7; }
 }
 
+/* Ocupa el alto de la pantalla mientras se baja el chunk de la ruta, para que
+   el contenido no salte cuando aparece (F3-005). */
+.route-loading {
+  min-height: 100vh;
+}
+
 .saving-notice {
   margin-top: 0.75rem;
   color: #2193b0;

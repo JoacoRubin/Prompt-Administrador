@@ -58,7 +58,9 @@ const addNewTask = async (req, res) => {
   try {
     const { text } = req.body
 
-    if (!text) {
+    // No alcanza con `!text`: "   " es una cadena con valor de verdad y pasaba
+    // derecho. Se exige string con contenido real después de recortar (F1-006).
+    if (typeof text !== "string" || text.trim().length === 0) {
       return res.status(400).json({ success: false, error: "Error en la petición, data invalida" })
     }
 
@@ -99,16 +101,25 @@ const updateTask = async (req, res) => {
       return res.status(400).json({ success: false, error: "Error, done debe ser booleano" })
     }
 
+    // Mismo criterio que el alta: un texto que queda vacío al recortar no es
+    // una edición válida (F1-006).
+    if (text !== undefined && (typeof text !== "string" || text.trim().length === 0)) {
+      return res.status(400).json({ success: false, error: "Error, text debe ser un texto no vacío" })
+    }
+
     // Construir el objeto de actualización
     const updateData = {}
     if (done !== undefined) updateData.done = done
     if (text !== undefined) updateData.text = text
 
-    // Actualizar solo si la tarea pertenece al usuario
+    // Actualizar solo si la tarea pertenece al usuario.
+    // `runValidators` no es opcional: sin él, findOneAndUpdate escribe saltándose
+    // el schema y la base termina con documentos que el propio modelo declara
+    // imposibles (F1-006).
     const updatedTask = await Task.findOneAndUpdate(
       { _id: id, userId: req.user.id },
       updateData,
-      { new: true }
+      { new: true, runValidators: true }
     )
 
     if (!updatedTask) {

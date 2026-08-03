@@ -15,15 +15,46 @@ export const logout = () => {
   window.location.href = '/auth'
 }
 
+/**
+ * Decodifica el payload de un JWT. Devuelve null si el token no sirve.
+ *
+ * El JWT usa base64**url**, no base64 clásico: cambia `+` por `-`, `/` por `_`,
+ * y omite el relleno `=`. Pasárselo directo a `atob` explota apenas el payload
+ * contiene alguno de esos caracteres, cosa que depende de los bytes del
+ * `username`. O sea: el cliente rechazaba tokens que el servidor había firmado
+ * bien, y a la persona le tocaba según cómo se llamara (F1-023).
+ *
+ * Además `atob` devuelve bytes en Latin1. Sin decodificarlos como UTF-8, un
+ * nombre con acentos, emoji o alfabeto no latino sale roto.
+ *
+ * Esto sólo LEE el token: la autoridad sobre su validez sigue siendo el server.
+ */
+export const decodeTokenPayload = (token) => {
+  if (typeof token !== 'string') return null
+
+  const payloadSegment = token.split('.')[1]
+  if (!payloadSegment) return null
+
+  try {
+    const base64 = payloadSegment.replace(/-/g, '+').replace(/_/g, '/')
+    const conRelleno = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')
+
+    const bytes = Uint8Array.from(atob(conRelleno), (caracter) => caracter.charCodeAt(0))
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  } catch {
+    return null
+  }
+}
+
 // Verificar si el token es válido y no ha expirado
 export const isTokenValid = () => {
   const token = localStorage.getItem('token')
   if (!token) return false
 
   try {
-    // Decodificar el payload del JWT (segunda parte)
-    const payload = JSON.parse(atob(token.split('.')[1]))
-    
+    const payload = decodeTokenPayload(token)
+    if (!payload) throw new Error('Token malformado')
+
     // Verificar si el token ha expirado (exp está en segundos)
     const currentTime = Math.floor(Date.now() / 1000)
     

@@ -1,209 +1,197 @@
-# 🎯 JrubinsteinApp - Administrador de Tareas por Voz
+# 🎯 JrubinsteinApp — Administrador de Tareas por Voz
 
-## 📝 Descripción del Proyecto
+Aplicación full-stack MERN para gestionar tareas dictándolas o escribiéndolas, con autenticación JWT, verificación de email y sesión de invitado.
 
-**JrubinsteinApp** es una aplicación web full-stack moderna que permite a los usuarios gestionar sus tareas de manera eficiente mediante **voz o texto**. La aplicación incorpora autenticación segura con JWT, recuperación de contraseña por email, y reconocimiento de voz para crear tareas sin necesidad de escribir.
+**[▶️ Probar la app](https://prompt-administrador.vercel.app)** — hay un botón **"Probar sin cuenta"**: no hace falta registrarse ni dar un email. La sesión de invitado es aislada y se borra sola.
 
-### 🎯 Propósito
-Facilitar la gestión de tareas personales mediante una interfaz intuitiva que combina tecnologías web modernas con reconocimiento de voz, permitiendo a los usuarios crear, editar, completar y eliminar tareas de forma rápida y accesible.
+| | |
+|---|---|
+| **Frontend** | https://prompt-administrador.vercel.app *(Vercel)* |
+| **API** | https://prompt-administrador-1.onrender.com *(Render)* |
+| **Tests** | 190 backend · 171 frontend · 23 E2E = **384** |
+| **CI** | Lint, tests de backend y frontend, build, y E2E en cada PR |
 
----
-
-## 🚀 Tecnologías Utilizadas
-
-### **Frontend**
-- ⚛️ **React 19.2.0** - Librería principal para la UI
-- 🎨 **Vite 7.2.4** - Build tool y dev server ultra-rápido
-- 🧭 **React Router 7.10.0** - Navegación entre páginas
-- 🎤 **Web Speech API** - Reconocimiento de voz nativo del navegador
-- 🎭 **Lucide React** - Iconos modernos
-- 📦 **localStorage** - Persistencia de tokens JWT
-- 🎨 **CSS Vanilla** - Estilos personalizados sin frameworks
-
-### **Backend**
-- 🟢 **Node.js con Express 5** - Framework del servidor
-- 🍃 **MongoDB + Mongoose** - Base de datos NoSQL
-- 🔐 **JWT (jsonwebtoken)** - Autenticación y autorización
-- 🔒 **bcryptjs** - Hash seguro de contraseñas
-- 📧 **Nodemailer** - Envío de emails (recuperación de contraseña, verificación)
-- 🛡️ **Helmet** - Headers de seguridad HTTP
-- 🚦 **Express Rate Limit** - Protección contra ataques de fuerza bruta
-- 🌐 **CORS** - Configuración de políticas de origen cruzado
-- 🔍 **Sanitización** - Protección contra inyección NoSQL
-
-### **Infraestructura y Deployment**
-- 🌩️ **MongoDB Atlas** - Base de datos en la nube
-- 🚀 **Render** - Hosting del backend (Node.js)
-- ⚡ **Vercel** - Hosting del frontend (React)
-- 🔐 **Variables de entorno (.env)** - Gestión segura de credenciales
-
-### **🌐 URLs de Producción**
-- **Backend (API)**: https://prompt-administrador-1.onrender.com
-- **Frontend (Web App)**: https://prompt-administrador.vercel.app
+> ⚠️ La API está en el plan gratuito de Render: si estuvo inactiva, la primera petición puede tardar ~30 s en despertar el servicio.
 
 ---
 
-## 🤖 Uso de Inteligencia Artificial en el Desarrollo
+## Qué tiene de distinto este proyecto
 
-Durante el desarrollo de este proyecto se utilizó **GitHub Copilot** y **herramientas de IA generativa** para optimizar y acelerar múltiples aspectos del proceso:
+Es un CRUD con voz, sí. Lo que le agrega valor es **cómo se trabajó sobre él después de que funcionaba**: una auditoría técnica documentada, una suite de tests que fija incluso los bugs que se decidió no corregir, y al menos una hipótesis que se midió en producción y resultó estar equivocada.
 
-### **1. Generación de Componentes React**
-- **Prompt utilizado**: "Crear un componente de lista de tareas con capacidad de edición inline, marcado como completada y eliminación"
-- **Resultado**: Componentes `TaskList`, `TaskItem` con toda la lógica necesaria
-- **Impacto**: Redujo el tiempo de desarrollo en ~40%
+### El caso R-001: medir en vez de deducir
 
-### **2. Configuración de Seguridad**
-- **Prompt utilizado**: "Implementar middleware de seguridad para Express con helmet, rate limiting y sanitización de MongoDB"
-- **Resultado**: Archivo `security.js` con todas las medidas de seguridad
-- **Impacto**: Implementación completa de seguridad en minutos
+El rate limiter de `/auth` usa `req.ip` como clave. Detrás de un proxy, qué valor toma `req.ip` depende de `trust proxy`, y ese número estaba fijado en **2** con este comentario:
 
-### **3. Sistema de Autenticación JWT**
-- **Prompt utilizado**: "Crear sistema completo de autenticación con JWT incluyendo registro, login, verificación de email y recuperación de contraseña"
-- **Resultado**: Controllers, middlewares, rutas y modelos completos
-- **Impacto**: Sistema de auth robusto en 30 minutos vs 4-6 horas manualmente
+```js
+// Cloudflare y el load balancer de Render agregan dos saltos de proxy.
+server.set("trust proxy", 2)
+```
 
-### **4. Reconocimiento de Voz**
-- **Prompt utilizado**: "Crear hook personalizado de React para Web Speech API con manejo de errores y soporte multiidioma"
-- **Resultado**: Hook `useSpeechRecognition` reutilizable
-- **Impacto**: Funcionalidad compleja implementada y testeada rápidamente
+**Ese 2 nunca se midió: se dedujo.** La auditoría lo marcó como riesgo abierto y advirtió que, si la cadena real tenía más saltos, el límite de login sería *evadible*.
 
-### **5. Optimización de Código**
-- **Refactorización**: Consolidación de llamadas API repetitivas en función `apiCall()` centralizada
-- **Validación**: Implementación de verificación de expiración de tokens JWT en el frontend
-- **Manejo de errores**: Sistema centralizado de manejo de errores 401
+Para cerrarlo se escribió una sonda —`backend/src/middleware/proxyChain.js`— que se enciende con una variable de entorno, **no registra ninguna dirección IP** (para contar saltos no hacen falta) y se apaga sola después de 20 muestras. Desplegada contra producción devolvió siete muestras consecutivas idénticas:
 
-### **6. Diseño de UI/UX**
-- **Prompts utilizados**: 
-  - "Diseñar sistema de colores profesional para app de productividad"
-  - "Crear animaciones CSS para feedback visual de acciones del usuario"
-- **Resultado**: Interfaz moderna con animaciones suaves y paleta de colores coherente
+```json
+{"event":"proxy_chain_probe","forwardedCount":3,"trustProxy":2,
+ "ipsLength":2,"resolvedFromRight":1}
+```
 
-### **7. Templates de Email**
-- **Prompt utilizado**: "Crear templates HTML responsivos para emails de recuperación de contraseña"
-- **Resultado**: Templates profesionales con estilos inline
+**La cadena tenía 3 saltos, no 2. Y el riesgo era el opuesto al que se temía:**
 
-## 🏗️ Arquitectura del Proyecto
+- **No era evadible.** Un `X-Forwarded-For` inyectado por el cliente quedaba a la izquierda de lo que Express llegaba a leer.
+- **Pero el límite era global.** Express resolvía la dirección de un proxy intermedio, **la misma para todos los usuarios**: los 15 intentos por ventana se compartían entre toda la aplicación. Un solo abusador dejaba a los demás sin poder iniciar sesión.
+
+O sea que el hallazgo original que decía haber corregido esto —pasar el limiter de una clave global a una por cliente— **nunca se había corregido de verdad**. Se ajustó a `trust proxy = 3`, se verificó en producción que `resolvedFromRight` pasara de `1` a `2`, y se agregó un test que fija el número exacto, porque la causa de que el error sobreviviera dos semanas fue justamente que **ningún test lo cubría**.
+
+📄 El detalle completo está en [`docs/auditoria/RESUMEN.md`](docs/auditoria/RESUMEN.md).
+
+---
+
+## 🧪 Tests
+
+```bash
+cd backend  && npm test              # 190 · Vitest + Supertest + mongodb-memory-server
+cd frontend && npm test              # 171 · Vitest + Testing Library + MSW
+cd frontend && npx playwright test   # 23  · E2E contra backend y SPA reales
+```
+
+Dos decisiones que vale la pena explicar:
+
+**Los tests de integración corren contra una MongoDB real en memoria**, no contra mocks del driver. Un mock del ODM valida que llamaste bien a Mongoose; no valida que el índice exista, que el `required` del schema se aplique, ni que `findOneAndUpdate` respete los validadores — que es exactamente donde estaban los bugs.
+
+**Hay tests que fijan bugs a propósito.** Los hallazgos Medios que se decidió no corregir llevan `[F1-0XX abierto]` en el nombre y afirman el comportamiento *roto*. Si alguien los arregla, la suite falla y lo obliga a actualizar el test a conciencia, en vez de que la corrección pase inadvertida. Cuando se corrigen, pasan a decir `corregido`. La regla es que **un test que falla se arregla o se actualiza, nunca se borra ni se le pone `.skip`**.
+
+El reconocimiento de voz se prueba con un `SpeechRecognition` determinista inyectado antes de que cargue la app: Chromium headless no trae el servicio de transcripción. Se cubre todo lo que pasa **desde** que hay una transcripción. La explicación está en [`frontend/e2e/README.md`](frontend/e2e/README.md).
+
+---
+
+## 📋 Auditoría técnica
+
+En [`docs/auditoria/`](docs/auditoria/) está el trabajo de revisión completo: bugs, seguridad, performance con mediciones antes y después, y estrategia de tests.
+
+Lo que sigue **abierto** también está documentado, con el motivo: hallazgos que dependen de una decisión de producto o legal (gobernanza del proveedor de voz), de acceso a producción, o de una migración de datos. La lista de pendientes es parte del entregable, no una omisión.
+
+---
+
+## 🚀 Stack
+
+**Frontend** — React 19 · Vite 7 · React Router 7 · Web Speech API · CSS vanilla
+**Backend** — Node 20 · Express 5 · MongoDB + Mongoose 9 · JWT · bcryptjs · Helmet · express-rate-limit · Nodemailer
+**Infra** — MongoDB Atlas · Render · Vercel · GitHub Actions
+
+---
+
+## 📚 Funcionalidades
+
+### Gestión de tareas
+- Crear por voz o texto, editar inline, completar, eliminar
+- **Un dictado crea una sola tarea**, aunque el navegador lo parta en varios segmentos
+- Si el alta falla, se avisa con el texto intacto y un botón de reintento
+- Aviso cuando el servidor truncó el listado, para no hacer creer que esas son todas
+
+### Reconocimiento de voz
+- Errores explicados en pantalla: permiso denegado, micrófono ausente, sin conexión
+- Si el navegador no soporta Web Speech, el botón se deshabilita y se dice por qué
+- Idioma configurable en el hook
+
+### Autenticación
+- Registro con verificación por email, login con JWT de 1 hora, recuperación de contraseña
+- **Sesión de invitado** (`POST /auth/guest`): sin registro, aislada por persona, con vencimiento automático vía TTL de MongoDB — y las tareas heredan ese vencimiento, porque el TTL no cascadea solo
+
+> **Nota honesta:** el bloqueo de login para cuentas sin verificar está implementado pero **comentado** en `authController.js`. Activarlo sin migrar antes las cuentas históricas dejaría afuera a los usuarios existentes. Está registrado como hallazgo abierto (F1-011), no es un descuido.
+
+### Seguridad
+- bcrypt para contraseñas, Helmet para headers, sanitización anti-NoSQL injection
+- Rate limiting por cliente: **15 intentos/10 min** en `/auth`, **10/hora** para crear invitados, **60/min** para escribir tareas
+- Timeout y cancelación en todas las llamadas del cliente
+
+---
+
+## 🏗️ Estructura
 
 ```
-Prompt/
-├── backend/                    # Servidor Node.js + Express
+├── .github/workflows/ci.yml     # Lint (bloqueante), tests, build, E2E en PRs
+├── docs/auditoria/              # Bugs, seguridad, performance, tests, resumen
+├── backend/
 │   ├── src/
-│   │   ├── config/            # Configuraciones (DB, Email, HTTPS)
-│   │   ├── controllers/       # Lógica de negocio
-│   │   ├── middleware/        # Auth, Security, Rate Limiting
-│   │   ├── models/            # Modelos de Mongoose
-│   │   ├── routes/            # Rutas de Express
-│   │   ├── templates/         # Templates de emails HTML
-│   │   └── index.js           # Punto de entrada
-│   ├── .env                   # Variables de entorno
-│   └── package.json
-│
-└── frontend/                   # Aplicación React
+│   │   ├── config/              # DB, email, entorno
+│   │   ├── controllers/
+│   │   ├── middleware/          # auth, security, limiter, logger,
+│   │   │                        # errorContract, proxyChain
+│   │   ├── models/
+│   │   ├── routes/
+│   │   ├── templates/           # Emails HTML
+│   │   ├── app.js               # Construcción de Express, sin abrir puerto
+│   │   └── index.js             # Composition root: valida entorno y conecta
+│   ├── scripts/                 # Migración de índices de Atlas
+│   └── tests/                   # unit/ e integration/
+└── frontend/
     ├── src/
-    │   ├── components/        # Componentes reutilizables
-    │   │   ├── auth/          # ProtectedRoute
-    │   │   └── layout/        # Layout, Header, Footer
-    │   ├── hooks/             # Custom hooks (useSpeechRecognition)
-    │   ├── pages/             # Páginas (Home, Auth, Dashboard)
-    │   ├── router/            # Configuración de rutas
-    │   ├── utils/             # Utilidades (auth, API calls)
-    │   ├── index.css          # Estilos globales
-    │   └── main.jsx           # Punto de entrada
-    ├── .env                   # Variables de entorno
-    └── package.json
+    │   ├── components/          # auth/ (ProtectedRoute), layout/
+    │   ├── hooks/               # useSpeechRecognition
+    │   ├── pages/               # Cargadas con React.lazy salvo AuthPage
+    │   ├── router/
+    │   └── utils/               # auth (JWT, apiCall), voicePerformance
+    ├── e2e/                     # Playwright + stub de SpeechRecognition
+    └── tests/                   # unit/ y components/
 ```
+
+`app.js` e `index.js` están separados a propósito: permite ejercer la aplicación Express real desde los tests sin abrir un puerto ni conectar a una base externa.
 
 ---
 
-## 🔧 Instalación y Configuración Local
+## 🔧 Correr en local
 
-### **Prerrequisitos**
-- Node.js 18+ instalado
-- MongoDB Atlas cuenta (o MongoDB local)
-- Gmail con contraseña de aplicación configurada
+**Requiere Node ≥ 20.19** — lo exige Mongoose 9, y `process.loadEnvFile()` existe desde Node 20.12.
 
-### **1. Clonar el Repositorio**
 ```bash
-git clone <url-repositorio>
-cd Prompt
-```
+# Backend
+cd backend && npm install
+# backend/.env
+#   URI_DB=mongodb+srv://usuario:password@cluster.mongodb.net/dbname
+#   JWT_SECRET=minimo_32_caracteres
+#   PORT=1111
+#   FRONTEND_URL=http://localhost:5173
+#   EMAIL_USER=tu_correo@gmail.com
+#   PASS_GOOGLE_APP=contraseña_de_aplicacion
+#   ADMIN_EMAIL=tu_correo@gmail.com
+npm run dev
 
-### **2. Configurar Backend**
-```bash
-cd backend
-npm install
-
-# Crear archivo .env con:
-URI_DB=mongodb+srv://usuario:password@cluster.mongodb.net/dbname
-JWT_SECRET=tu_secret_super_seguro_minimo_32_caracteres
-PORT=1111
-FRONTEND_URL=http://localhost:5173
-EMAIL_USER=tu_correo@gmail.com
-PASS_GOOGLE_APP=contraseña_app_gmail
-ADMIN_EMAIL=tu_correo@gmail.com
-
-# Iniciar servidor
+# Frontend
+cd ../frontend && npm install
+# frontend/.env
+#   VITE_API_URL=http://localhost:1111
 npm run dev
 ```
 
-### **3. Configurar Frontend**
-```bash
-cd ../frontend
-npm install
+El servidor **no abre el puerto si no logra conectar a MongoDB**: falla al arrancar en vez de quedar vivo respondiendo errores.
 
-# Crear archivo .env con:
-VITE_API_URL=http://localhost:1111
+Los tests no necesitan `.env` ni una base externa: levantan `mongodb-memory-server`.
 
-# Iniciar aplicación
-npm run dev
-```
+---
 
-### **4. Acceder a la Aplicación**
-- Frontend: http://localhost:5173
-- Backend: http://localhost:1111
+## 🤖 Uso de IA en el desarrollo
 
-## 📚 Funcionalidades Principales
+Este proyecto es de la materia **Prompt Engineering (UTN)**, así que el uso de IA es parte del entregable.
 
-### ✅ Gestión de Tareas
-- ➕ Crear tareas por texto o voz
-- ✏️ Editar tareas inline
-- ✔️ Marcar como completadas
-- 🗑️ Eliminar individual o todas
-- 🔄 Sincronización en tiempo real
+### Generación inicial
+Se usó IA generativa para el andamiaje: componentes de React, el sistema de autenticación JWT completo (controllers, middlewares, rutas, modelos), el hook `useSpeechRecognition`, el middleware de seguridad, los templates de email y la paleta de colores. Acortó de horas a minutos la parte mecánica.
 
-### 🔐 Autenticación
-- 📝 Registro de usuarios con verificación de email
-- 🔓 Login con JWT (tokens de 1 hora)
-- 🔒 Recuperación de contraseña por email
-- 🛡️ Rutas protegidas
-- ⏱️ Validación de expiración de tokens en frontend
+### Auditoría y corrección — donde estuvo el valor real
+La segunda etapa fue distinta y más interesante: usar IA como **par técnico para revisar el código ya escrito**. De ahí salieron la suite de 384 tests, la documentación de `docs/auditoria/`, y correcciones concretas.
 
-### 🎤 Reconocimiento de Voz
-- 🗣️ Crear tareas hablando
-- 🌍 Soporte multiidioma (configurable)
-- 🔴 Indicador visual de grabación activa
-- ❌ Manejo de errores de permisos
+Lo que se aprendió en el proceso:
 
-### 🔒 Seguridad
-- 🔐 Hash de contraseñas con bcrypt
-- 🛡️ Headers de seguridad con Helmet
-- 🚦 Rate limiting (100 requests/15min)
-- 🧹 Sanitización anti-NoSQL injection
-- ✅ Validación de tokens JWT
-- 📧 Verificación de email obligatoria
+- **La IA acepta lo que le decís.** Buena parte del trabajo fue exigir que verificara antes de afirmar. El `trust proxy = 2` es el ejemplo perfecto: sonaba razonable, estaba justificado con un comentario convincente, y estaba mal. **Sólo medirlo lo demostró.**
+- **Los tests en verde no son garantía.** Dos defectos de interfaz —un mensaje de error del navegador en inglés a la vista del usuario, y un botón rojo sobre rojo ilegible por especificidad de CSS— aparecieron recién al capturar la pantalla. La suite entera pasaba: afirmaba el DOM correcto mientras el render estaba mal.
+- **Generar código es la parte fácil.** Decidir qué medir, qué no corregir todavía, y cómo dejar registrado el motivo, no se delega.
 
 ---
 
 ## 👨‍💻 Autor
 
-**Joaquín Lautaro Rubinstein**
-- Universidad: UTN 
-- Email: jrubinstein@frba.utn.edu.ar
-- Proyecto: Prompt Engineering 2026
+**Joaquín Lautaro Rubinstein** — UTN FRBA
+📧 jrubinstein@frba.utn.edu.ar
 
----
-
-## 📄 Licencia
-
-Este proyecto fue desarrollado con fines educativos para la materia de Prompt Engineering en UTN.
-
+Proyecto desarrollado con fines educativos para la materia de Prompt Engineering, UTN, 2026.

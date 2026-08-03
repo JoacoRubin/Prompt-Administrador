@@ -60,15 +60,35 @@ describe('POST /tasks', () => {
     expect(res.status).toBe(413)
   })
 
-  // Hallazgo F1-006, clasificado Medio y deliberadamente NO corregido.
-  // Este test fija el comportamiento actual: si alguien lo arregla, falla acá
-  // y tiene que actualizarlo a conciencia en vez de cambiarlo sin darse cuenta.
-  it('[F1-006 abierto] hoy acepta un texto de solo espacios', async () => {
+  // F1-006 CORREGIDO: un texto de solo espacios pasa el `if (!text)` porque la
+  // cadena no es vacía, pero no es una tarea: es basura con forma de tarea.
+  it('[F1-006 corregido] rechaza un texto de solo espacios', async () => {
     user = await createUserAndLogin(app)
     const res = await user.auth(request(app).post('/tasks')).send({ text: '   ' })
 
+    expect(res.status).toBe(400)
+    expect(res.body.success).toBe(false)
+  })
+
+  it.each([
+    ['tabulaciones y saltos', '\t\n  \n'],
+    ['un número', 42],
+    ['un objeto', { texto: 'no soy string' }],
+    ['un array', ['tarea']],
+    ['null explícito', null]
+  ])('[F1-006 corregido] rechaza %s', async (_label, text) => {
+    user = await createUserAndLogin(app)
+    const res = await user.auth(request(app).post('/tasks')).send({ text })
+
+    expect(res.status).toBe(400)
+  })
+
+  it('[F1-006 corregido] guarda el texto sin espacios de sobra', async () => {
+    user = await createUserAndLogin(app)
+    const res = await user.auth(request(app).post('/tasks')).send({ text: '  Comprar pan  ' })
+
     expect(res.status).toBe(201)
-    expect(res.body.text).toBe('   ')
+    expect(res.body.text).toBe('Comprar pan')
   })
 })
 
@@ -293,21 +313,44 @@ describe('PATCH /tasks/:id', () => {
     expect(String(stored.userId)).toBe(user.id)
   })
 
-  // Hallazgo F1-006, Medio, deliberadamente NO corregido:
-  // findOneAndUpdate corre sin runValidators, así que se persiste un texto
-  // nulo que contradice el `required: true` del schema.
-  it('[F1-006 abierto] hoy persiste text=null pese al required del schema', async () => {
+  // F1-006 CORREGIDO: `findOneAndUpdate` corría sin `runValidators`, así que
+  // persistía un texto nulo que contradice el `required: true` del schema. La
+  // base terminaba con documentos que el propio modelo declara imposibles.
+  it('[F1-006 corregido] rechaza text=null y no toca lo guardado', async () => {
     const user = await createUserAndLogin(app)
     const created = await createTask(app, user, 'Tenía texto')
 
     const res = await user.auth(request(app).patch(`/tasks/${created._id}`))
       .send({ text: null })
 
-    expect(res.status).toBe(200)
-    expect(res.body.text).toBeNull()
+    expect(res.status).toBe(400)
 
     const stored = await Task.findById(created._id)
-    expect(stored.text).toBeNull()
+    expect(stored.text).toBe('Tenía texto')
+  })
+
+  it('[F1-006 corregido] rechaza actualizar a un texto de solo espacios', async () => {
+    const user = await createUserAndLogin(app)
+    const created = await createTask(app, user, 'Tenía texto')
+
+    const res = await user.auth(request(app).patch(`/tasks/${created._id}`))
+      .send({ text: '   ' })
+
+    expect(res.status).toBe(400)
+
+    const stored = await Task.findById(created._id)
+    expect(stored.text).toBe('Tenía texto')
+  })
+
+  it('[F1-006 corregido] al actualizar también recorta los espacios', async () => {
+    const user = await createUserAndLogin(app)
+    const created = await createTask(app, user, 'Original')
+
+    const res = await user.auth(request(app).patch(`/tasks/${created._id}`))
+      .send({ text: '  Editada  ' })
+
+    expect(res.status).toBe(200)
+    expect(res.body.text).toBe('Editada')
   })
 })
 

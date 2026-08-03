@@ -13,6 +13,11 @@ export default function VerifyEmail() {
   useEffect(() => {
     if (!token) return;
 
+    // El timer se guarda para poder cancelarlo: si la persona se va antes de
+    // que dispare, la redirección la sacaría de donde esté sin que la haya
+    // pedido (F3-008).
+    let redireccion;
+
     const verifyEmail = async () => {
       try {
         const response = await fetch(`${API_URL}/auth/verify-email/${token}`, {
@@ -24,7 +29,7 @@ export default function VerifyEmail() {
         if (response.ok) {
           setStatus('success');
           setMessage(data.message);
-          setTimeout(() => {
+          redireccion = setTimeout(() => {
             navigate('/auth');
           }, 3000);
         } else {
@@ -38,6 +43,8 @@ export default function VerifyEmail() {
     };
 
     verifyEmail();
+
+    return () => clearTimeout(redireccion);
   }, [token, navigate]);
 
   return (

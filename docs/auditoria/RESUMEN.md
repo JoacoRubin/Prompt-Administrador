@@ -108,6 +108,26 @@ No se puede cerrar desde el repo: `X-Forwarded-For` es lo que el servidor *recib
 
 **Opciones:** (1) medir y después fijar `N` —lo correcto—; (2) `keyGenerator` que no dependa de adivinar hops; (3) volver a `trust proxy` false, que conserva el bug original pero **no** introduce el riesgo de evasión.
 
+## CERRADO el 2026-08-03 — se tomó la opción (1)
+
+Se desplegó la sonda `proxy_chain_probe` con `LOG_PROXY_CHAIN=true` y se midió contra el Render real. **Siete muestras consecutivas entrando por el edge público, sin una sola variación:**
+
+```json
+{"event":"proxy_chain_probe","forwardedCount":3,"trustProxy":2,
+ "ipsLength":2,"resolvedFromRight":1,"sample":3,"last":false}
+```
+
+**La cadena tiene 3 saltos, no 2.** Sin `X-Forwarded-For` del cliente, la infraestructura agrega `[IP-del-cliente, proxy-1, proxy-2]`.
+
+**El riesgo real era el opuesto al que se temía.** Con `trust proxy = 2`, Express resolvía `proxy-1` —`resolvedFromRight: 1` lo confirma—, que es la **misma dirección para todos los clientes**:
+
+- **No era evadible.** Un `X-Forwarded-For` inyectado por el cliente queda a la izquierda de lo que Express recorre, así que nunca se leía.
+- **Sí estaba degradado**, y de una forma que importa: el límite de `/auth` —15 por ventana— era **global**, compartido por todos. Un solo abusador dejaba a la aplicación entera sin poder iniciar sesión. Es exactamente el bucket compartido que F1-002 quería eliminar, o sea que F1-002 nunca llegó a corregirse de verdad.
+
+**Corregido a `trust proxy = 3`**, con test de regresión en `backend/tests/unit/trustProxy.test.js` que fija el número exacto. No un rango: un valor **mayor** a 3 sí alcanzaría posiciones que el cliente puede inyectar, y ahí sí el límite se volvería evadible.
+
+Que nadie notara el error durante dos semanas tiene una causa concreta: **ningún test fijaba ese valor.** Ahora sí.
+
 ---
 
 ## Qué quedó pendiente, y por qué
@@ -151,7 +171,7 @@ Sus tests dejaron de afirmar la carencia y ahora afirman la corrección.
 
 ## Riesgos residuales conocidos
 
-1. **R-001 — `trust proxy` sin medir.** El de mayor impacto. Puede haber convertido un limiter degradado en uno evadible. **Sin cerrar, pero ya no requiere escribir código:** hay una sonda lista en `backend/src/middleware/proxyChain.js`. Se despliega con `LOG_PROXY_CHAIN=true`, se hace una request desde un navegador común y se lee `forwardedCount` del log: ese número es la cantidad de saltos que agrega la infraestructura, o sea el valor correcto de `trust proxy`. La sonda se calla sola a las 20 muestras y no registra ninguna dirección IP.
+1. ~~**R-001 — `trust proxy` sin medir.**~~ **CERRADO el 2026-08-03.** Medido con la sonda `proxy_chain_probe`: la cadena tiene 3 saltos, no 2. No era evadible como se temía, pero el límite de `/auth` era **global en vez de por cliente**. Corregido a `trust proxy = 3` con test de regresión. Ver la sección de R-001 más arriba.
 2. **Sin cuota de almacenamiento por usuario.** F2-003 acotó la *velocidad* de escritura a 60/minuto, no el *total*. A ese ritmo, 250.000 tareas se alcanzan en menos de tres días. F3-003 protege la lectura, pero la base sigue creciendo sin techo.
 3. **Sin acceso a las tareas anteriores al tope.** El tope de F3-003 corta en 500; no hay paginación por cursor para alcanzar las más viejas. Es una feature faltante, no deuda de auditoría, pero es una limitación real hoy.
 4. **Tokens de verificación y reset guardados en claro** (F2-009), y el de verificación sin expiración pese a que el mail promete 24 horas (F1-010).
@@ -179,8 +199,8 @@ Vale más decirlo que poner un check falso.
 
 ## Los 5 próximos pasos, por impacto/esfuerzo
 
-### 1. Medir la cadena de proxies de Render y cerrar R-001
-**Impacto: alto · Esfuerzo: bajo.** Un middleware acotado que registre `req.ips` en el deploy real, mirar el resultado, y recién ahí fijar `N` o adoptar un `keyGenerator` que no dependa de adivinarlo. Es el único Alto abierto y hoy no sabemos si el rate limit de login protege o es evadible. Mientras tanto, volver a `trust proxy` false es la posición segura.
+### 1. ~~Medir la cadena de proxies de Render y cerrar R-001~~ — hecho
+**Cerrado el 2026-08-03.** Se hizo exactamente eso: middleware acotado, deploy instrumentado, siete muestras, y recién después se fijó `N = 3`. El rate limit de login no era evadible; era global. Ahora es por cliente, y hay un test que lo fija.
 
 ### 2. Definir cuota de tareas por usuario
 **Impacto: alto · Esfuerzo: bajo.** F3-003 protege la lectura pero la base sigue creciendo sin techo, y la app crea una tarea por cada dictado. Un límite de cantidad por usuario más longitud máxima de `text` cierra el hueco que F2-003 dejó abierto a propósito.

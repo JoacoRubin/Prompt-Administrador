@@ -247,7 +247,7 @@ Honestidad sobre los límites:
 
 - **El reconocimiento de voz real.** Chromium headless no lleva el servicio de transcripción de Google, y además la app nunca llama a `getUserMedia`: delega todo en la Web Speech API. Los E2E inyectan un `SpeechRecognition` determinista. Se prueba todo lo que pasa **desde** que hay una transcripción; la calidad del reconocimiento depende del navegador y del proveedor (ver F2-004). Explicado en detalle en `frontend/e2e/README.md`.
 - **La latencia real del pipeline de voz.** La instrumentación de F3-002 está aplicada y bajo test, pero medir de verdad exige dictado humano en un navegador con reconocimiento real. **Sigue siendo el número que falta de la Fase 3.**
-- **R-001, el `trust proxy = 2`.** Requiere un deploy instrumentado; ningún test local puede cerrarlo.
+- ~~**R-001, el `trust proxy = 2`.** Requiere un deploy instrumentado; ningún test local puede cerrarlo.~~ **Cerrado el 2026-08-03.** Se midió con la sonda `proxy_chain_probe` en el deploy real: la cadena tiene 3 saltos. El *valor* sigue sin poder medirse localmente, pero ahora `backend/tests/unit/trustProxy.test.js` fija el número medido, así que un cambio accidental sí falla en CI.
 - **Comportamiento multi-instancia** del limiter (F2-005): requiere más de una réplica.
 - **Web Vitals y carga percibida** (F3-005): requiere navegador con red controlada.
 - **Los proveedores de STT/TTS mockeados con MSW** que pedía el plan original: no existen en el código. El repo no llama a ningún proveedor externo de voz. MSW se usa para mockear el propio backend.

@@ -183,7 +183,7 @@ El análisis de alcanzabilidad de la Fase 2 sigue en pie: ninguna tiene camino d
 
 Honestidad sobre los límites de esta revisión:
 
-- **F1-002 / hop count real de Render.** Requiere deploy instrumentado. Es el R-001 de arriba.
+- ~~**F1-002 / hop count real de Render.** Requiere deploy instrumentado. Es el R-001 de arriba.~~ **Medido el 2026-08-03: son 3 saltos, no 2.** Con el 2, `req.ip` resolvía una dirección de proxy compartida por todos, así que F1-002 nunca llegó a corregirse: el limiter siguió siendo global. Corregido a 3 y fijado con test.
 - **Todo el frontend en runtime.** F1-003, F1-014 a F1-024 y el pipeline de voz necesitan navegador. Queda para los E2E de Fase 4.
 - **F2-004 (gobernanza del proveedor de voz).** Depende de contrato y navegador concretos, no de código.
 - **Alcanzabilidad de advisories.** Se revalidó por lectura, no explotando cada uno.

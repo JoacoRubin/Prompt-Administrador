@@ -5,7 +5,17 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  // `coverage` es salida generada por vitest: lintearla reporta problemas de
+  // código que nadie escribió ni puede arreglar.
+  globalIgnores(['dist', 'coverage']),
+  // Configuración y tests de integración corren en Node, no en el navegador.
+  // Sin esto, cada `process.env` se reporta como variable no definida.
+  {
+    files: ['*.config.js', 'e2e/**/*.js', 'tests/**/*.{js,jsx}'],
+    languageOptions: {
+      globals: { ...globals.node }
+    }
+  },
   {
     files: ['**/*.{js,jsx}'],
     extends: [

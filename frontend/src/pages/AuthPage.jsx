@@ -106,7 +106,7 @@ export function AuthPage() {
       } else {
         setError(data.error || 'Error en la operación');
       }
-    } catch (error) {
+    } catch {
       setError('Error de conexión con el servidor');
     } finally {
       setLoading(false);

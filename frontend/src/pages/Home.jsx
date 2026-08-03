@@ -20,6 +20,13 @@ export function Home() {
   const [editingTask, setEditingTask] = useState(null);
   const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
   const [hasMoreTasks, setHasMoreTasks] = useState(false);
+  // Alta que el servidor rechazó, con el texto intacto para poder reintentarla.
+  // Antes esto sólo se logueaba y la tarea se perdía en silencio (F1-019).
+  const [failedTask, setFailedTask] = useState(null);
+  // Altas en vuelo. Es un contador y no un booleano porque dos altas pueden
+  // solaparse: con un booleano, la primera en volver apagaría el aviso de la
+  // segunda, que sigue viajando.
+  const [savingCount, setSavingCount] = useState(0);
   const pendingVoiceCommitsRef = useRef(new WeakMap());
   const pendingVoiceOperationsRef = useRef(new Set());
   const voiceInstrumentationMountedRef = useRef(true);
@@ -44,6 +51,8 @@ export function Home() {
       pendingVoiceOperationsRef.current.add(voiceOperation);
       recordVoicePerformanceEvent(voiceOperation, 'tasks_post_started');
     }
+
+    setSavingCount((n) => n + 1);
 
     try {
       const newTask = await apiCall('/tasks', {
@@ -73,6 +82,7 @@ export function Home() {
 
       setTasks((prev) => [...prev, newTask]);
       setNewTaskText("");
+      setFailedTask(null);
     } catch (error) {
       if (voiceOperation) {
         recordVoicePerformanceEvent(
@@ -83,11 +93,32 @@ export function Home() {
         pendingVoiceOperationsRef.current.delete(voiceOperation);
         completeVoiceOperation(voiceOperation, 'error');
       }
+      // La marca de deduplicación se escribió ANTES del await, así que sigue
+      // puesta aunque el alta haya fracasado. Si no se borra, el reintento
+      // inmediato del mismo texto cae dentro de la ventana y se descarta en
+      // silencio: el usuario apretaría "Reintentar" y no pasaría nada.
+      lastCreatedRef.current = { text: null, at: 0 };
+      setFailedTask({ text: trimmed, message: error.message });
       console.error("Error al crear tarea:", error.message);
+    } finally {
+      setSavingCount((n) => n - 1);
     }
   }, []);
 
-  const { isListening, toggle } = useSpeechRecognition({
+  const retryFailedTask = useCallback(() => {
+    if (!failedTask) return;
+    const { text } = failedTask;
+    setFailedTask(null);
+    addTask(text);
+  }, [failedTask, addTask]);
+
+  const {
+    isListening,
+    isSupported: isVoiceSupported,
+    error: voiceError,
+    clearError: clearVoiceError,
+    toggle
+  } = useSpeechRecognition({
     onResult: addTask,
     lang: 'es-AR'
   });
@@ -237,13 +268,76 @@ export function Home() {
               <button
                 type="button"
                 onClick={toggle}
+                disabled={!isVoiceSupported}
                 className={`btn-voice ${isListening ? 'recording' : ''}`}
-                title={isListening ? 'Detener grabación' : 'Iniciar grabación'}
+                title={
+                  !isVoiceSupported
+                    ? 'Este navegador no soporta el dictado por voz'
+                    : isListening ? 'Detener grabación' : 'Iniciar grabación'
+                }
               >
                 {isListening ? <Square size={20} /> : <Mic size={20} />}
               </button>
             </form>
           </div>
+
+          {/* Un botón que no hace nada no explica nada: sin soporte se
+              deshabilita y se dice por qué, en vez de dejar al usuario
+              apretando (F1-020). */}
+          {!isVoiceSupported && (
+            <p className="voice-unsupported-notice">
+              Este navegador no soporta el dictado por voz. Podés escribir tus
+              tareas a mano.
+            </p>
+          )}
+
+          {savingCount > 0 && (
+            <p className="saving-notice" role="status">
+              Guardando tarea…
+            </p>
+          )}
+
+          {/* Los dos avisos son independientes y pueden coexistir: un fallo de
+              micrófono y un alta rechazada son problemas distintos. Por eso cada
+              uno lleva su propio nombre accesible, y no quedan indistinguibles
+              para quien usa lector de pantalla ni para los tests. */}
+          {voiceError && (
+            <div className="alert alert-warning" role="alert" aria-label="Aviso de dictado">
+              <p className="alert-text">{voiceError.message}</p>
+              <button
+                type="button"
+                onClick={clearVoiceError}
+                className="alert-action alert-action-ghost"
+                aria-label="Cerrar aviso"
+              >
+                Cerrar
+              </button>
+            </div>
+          )}
+
+          {failedTask && (
+            <div className="alert alert-error" role="alert" aria-label="Aviso de tarea no guardada">
+              <p className="alert-text">
+                No se pudo guardar «{failedTask.text}». {failedTask.message}
+              </p>
+              <div className="alert-actions">
+                <button
+                  type="button"
+                  onClick={retryFailedTask}
+                  className="alert-action"
+                >
+                  Reintentar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFailedTask(null)}
+                  className="alert-action alert-action-ghost"
+                >
+                  Descartar
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="tasks-section">
           {hasMoreTasks && (

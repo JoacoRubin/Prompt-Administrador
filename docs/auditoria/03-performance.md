@@ -14,7 +14,7 @@ Regla de esta fase: **sin medición no hay hallazgo.** Nada de lo que sigue se a
 | F3-004 | Medio | Falta índice compuesto `{ userId: 1, createdAt: -1 }` | **Corregido** (`cd7db55`) |
 | F3-005 | Medio | Bundle único de 253,91 kB sin code splitting | Abierto |
 | F3-006 | Medio | Cleanup incompleto de `SpeechRecognition` (leak de lifecycle) | Abierto |
-| F3-007 | Medio | `apiCall` sin `AbortController` ni timeout | Abierto |
+| F3-007 | Medio | `apiCall` sin `AbortController` ni timeout | Cerrado |
 | F3-008 | Bajo | Dos `setTimeout` de redirección sin `clearTimeout` | Abierto |
 
 El hallazgo que importa es **F3-003**, y llegó por el camino inverso al esperado: se midió el índice faltante creyendo que era el cuello de botella, y la medición dijo que no lo era.
@@ -224,6 +224,8 @@ Es el hallazgo **F1-018**, que sigue abierto. La instrumentación de F3-002 agre
 Combinado con F3-006, es el camino por el que una tarea dictada puede quedar en el limbo sin señal alguna.
 
 **Fix:** `AbortController` con timeout configurable en el wrapper, distinguiendo timeout de aborto por desmontaje y de error HTTP.
+
+**Cerrado.** `apiCall` extrae `timeoutMs` (default `API_TIMEOUT_MS`, 15 s) y `signal` de las opciones —ya no se reenvían a `fetch` tal cual— y arma su propio `AbortController`. Los tres finales quedan distinguibles por `error.name`: `TimeoutError` con mensaje accionable, `AbortError` para la cancelación pedida por quien llama, y el `Error` de siempre para los fallos HTTP y de red. El timer se limpia en un `finally`, junto con el listener del signal externo: introducir la fuga que F3-008 denuncia habría sido un chiste malo.
 
 ### F3-008 — Timers de redirección sin limpiar · **Bajo**
 

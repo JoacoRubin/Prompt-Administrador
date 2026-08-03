@@ -44,18 +44,20 @@ Los flags y el WAV se dejan igual: documentan la intención, y si en el futuro l
 
 **Lo que esto NO prueba:** que el reconocimiento real funcione. Se prueba todo lo que ocurre **desde** que hay una transcripción: normalización, alta, persistencia, render y manejo de errores. La calidad del reconocimiento depende del navegador y del proveedor, y está fuera del alcance del repo (ver F2-004).
 
-## Tests que documentan hallazgos abiertos
+## Tests que documentaban hallazgos abiertos
 
-Varios tests llevan `[F1-0XX abierto]` en el nombre. **No son tests que estén mal.** Fijan el comportamiento actual de un hallazgo clasificado Medio que se decidió no corregir en esta auditoría.
+Varios tests llevaban `[F1-0XX abierto]` en el nombre. **No eran tests que estuvieran mal:** fijaban el comportamiento de un hallazgo Medio que se decidió no corregir durante la auditoría, para que el día que alguien lo arreglara la suite fallara y lo obligara a actualizarlos a conciencia.
 
-| Test | Hallazgo | Qué fija |
+Eso ya pasó. Hoy ninguno queda abierto en este directorio: los tests dicen `[F1-0XX corregido]` y afirman la corrección.
+
+| Test | Hallazgo | Qué afirma ahora |
 |---|---|---|
-| permiso de micrófono denegado | F1-020 | Hoy no se muestra ninguna explicación al usuario |
-| fallo de captura / error de red | F1-020 | La app queda usable pero muda |
-| botón habilitado sin soporte | F1-020 | `isSupported` existe pero `Home` lo ignora |
-| POST fallido tras dictar | F1-019 | La tarea se pierde en silencio, sin aviso ni reintento |
+| permiso de micrófono denegado | F1-020 | La pantalla explica que falta el permiso y cómo habilitarlo |
+| fallo de captura / error de red | F1-020 | Se avisa qué falló y la app sigue usable a mano |
+| botón sin soporte | F1-020 | El micrófono queda deshabilitado y se dice por qué |
+| POST fallido tras dictar | F1-019 | Se avisa, el texto no se pierde y hay reintento |
 
-Cuando alguien corrija esos hallazgos, estos tests van a **fallar**. Eso es intencional: obliga a actualizarlos a conciencia en vez de que el arreglo pase inadvertido.
+La regla de fondo no cambia: **si un test falla, se arregla el código o se corrige el test a conciencia.**
 
 Regla de la Fase 4, que no se negocia: **si un test falla, se arregla el código o se corrige el test. Nunca se borra, se comenta ni se le pone `.skip`.**
 

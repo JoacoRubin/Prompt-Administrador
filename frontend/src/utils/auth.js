@@ -132,6 +132,16 @@ export const apiCall = async (endpoint, options = {}) => {
       throw crearError('Solicitud cancelada.', 'AbortError')
     }
 
+    // fetch rechaza con TypeError ante un fallo de red, y su mensaje es del
+    // navegador: "Failed to fetch". Ese texto termina en el aviso que ve la
+    // persona, así que se reemplaza por uno en castellano y accionable.
+    if (error instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(error.message)) {
+      throw crearError(
+        'No se pudo conectar con el servidor. Revisá tu conexión y probá de nuevo.',
+        'NetworkError'
+      )
+    }
+
     // Si es error de red o el servidor no responde
     throw new Error(error.message || 'Error de conexión con el servidor')
   } finally {

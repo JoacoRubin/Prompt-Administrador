@@ -23,6 +23,10 @@ export function Home() {
   // Alta que el servidor rechazó, con el texto intacto para poder reintentarla.
   // Antes esto sólo se logueaba y la tarea se perdía en silencio (F1-019).
   const [failedTask, setFailedTask] = useState(null);
+  // Altas en vuelo. Es un contador y no un booleano porque dos altas pueden
+  // solaparse: con un booleano, la primera en volver apagaría el aviso de la
+  // segunda, que sigue viajando.
+  const [savingCount, setSavingCount] = useState(0);
   const pendingVoiceCommitsRef = useRef(new WeakMap());
   const pendingVoiceOperationsRef = useRef(new Set());
   const voiceInstrumentationMountedRef = useRef(true);
@@ -47,6 +51,8 @@ export function Home() {
       pendingVoiceOperationsRef.current.add(voiceOperation);
       recordVoicePerformanceEvent(voiceOperation, 'tasks_post_started');
     }
+
+    setSavingCount((n) => n + 1);
 
     try {
       const newTask = await apiCall('/tasks', {
@@ -94,6 +100,8 @@ export function Home() {
       lastCreatedRef.current = { text: null, at: 0 };
       setFailedTask({ text: trimmed, message: error.message });
       console.error("Error al crear tarea:", error.message);
+    } finally {
+      setSavingCount((n) => n - 1);
     }
   }, []);
 
@@ -283,8 +291,18 @@ export function Home() {
             </p>
           )}
 
+          {savingCount > 0 && (
+            <p className="saving-notice" role="status">
+              Guardando tarea…
+            </p>
+          )}
+
+          {/* Los dos avisos son independientes y pueden coexistir: un fallo de
+              micrófono y un alta rechazada son problemas distintos. Por eso cada
+              uno lleva su propio nombre accesible, y no quedan indistinguibles
+              para quien usa lector de pantalla ni para los tests. */}
           {voiceError && (
-            <div className="alert alert-warning" role="alert">
+            <div className="alert alert-warning" role="alert" aria-label="Aviso de dictado">
               <p className="alert-text">{voiceError.message}</p>
               <button
                 type="button"
@@ -298,7 +316,7 @@ export function Home() {
           )}
 
           {failedTask && (
-            <div className="alert alert-error" role="alert">
+            <div className="alert alert-error" role="alert" aria-label="Aviso de tarea no guardada">
               <p className="alert-text">
                 No se pudo guardar «{failedTask.text}». {failedTask.message}
               </p>

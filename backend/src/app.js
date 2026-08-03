@@ -10,6 +10,7 @@ import { config } from "./config/env.js"
 import { taskRouter } from "./routes/taskRouter.js"
 import { authRouter } from "./routes/authRouter.js"
 import { logger } from "./middleware/logger.js"
+import { createProxyChainProbe } from "./middleware/proxyChain.js"
 import { createAuthLimiter, createGuestLimiter, createTaskWriteLimiter } from "./middleware/limiter.js"
 import { authMiddleware } from "./middleware/auth.js"
 import {
@@ -31,8 +32,18 @@ export const createApp = ({ logging = true, authLimit, guestLimit, taskWriteLimi
 
   if (process.env.RENDER === "true") {
     // Cloudflare y el load balancer de Render agregan dos saltos de proxy.
+    // OJO (R-001): este 2 está deducido, no medido. Si la cadena real tiene
+    // menos saltos, `req.ip` lee una posición que controla el cliente y el rate
+    // limit de /auth se vuelve evadible. Para medirlo, desplegar con
+    // LOG_PROXY_CHAIN=true y leer `forwardedCount` de una request normal.
     server.set("trust proxy", 2)
   }
+
+  // Sonda de diagnóstico de R-001. Apagada salvo que se la encienda a propósito,
+  // y aun encendida se calla sola después de unas pocas muestras.
+  server.use(createProxyChainProbe({
+    enabled: process.env.LOG_PROXY_CHAIN === "true"
+  }))
 
   // 🔒 Seguridad: Headers HTTP seguros (helmet)
   server.use(securityHeaders)

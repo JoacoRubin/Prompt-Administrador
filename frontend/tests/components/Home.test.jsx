@@ -435,6 +435,82 @@ describe('Home', () => {
     })
   })
 
+  // El otro medio de F1-019: entre que se dicta y que el servidor contesta no
+  // pasaba NADA en pantalla. Con el timeout de 15 s de F3-007, el peor caso eran
+  // 15 segundos de silencio antes del aviso.
+  describe('[F1-019] estado de guardado en curso', () => {
+    it('avisa mientras la tarea está viajando y deja de avisar al llegar', async () => {
+      let responder
+      server.use(http.post(`${API}/tasks`, async ({ request }) => {
+        const { text } = await request.json()
+        await new Promise((r) => { responder = r })
+        return HttpResponse.json(makeTask(text), { status: 201 })
+      }))
+
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await user.type(screen.getByPlaceholderText(/Escribe una nueva tarea/), 'Pagar la luz')
+      await user.click(screen.getByRole('button', { name: 'Agregar' }))
+
+      expect(await screen.findByRole('status')).toHaveTextContent(/guardando/i)
+
+      responder()
+
+      expect(await screen.findByText('Pagar la luz')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(screen.queryByRole('status')).not.toBeInTheDocument())
+    })
+
+    it('el aviso de guardado desaparece también cuando el alta falla', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      server.use(http.post(`${API}/tasks`, () =>
+        HttpResponse.json({ error: 'Boom' }, { status: 500 })))
+
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await user.type(screen.getByPlaceholderText(/Escribe una nueva tarea/), 'Pagar la luz')
+      await user.click(screen.getByRole('button', { name: 'Agregar' }))
+
+      await screen.findByRole('alert')
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+  })
+
+  // Los dos avisos son independientes y pueden coexistir: son problemas
+  // distintos. Lo que no puede pasar es que sean indistinguibles.
+  describe('[F1-019][F1-020] los dos avisos conviven sin ambigüedad', () => {
+    it('cada aviso tiene su propio nombre accesible', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      server.use(http.post(`${API}/tasks`, () =>
+        HttpResponse.json({ error: 'Boom' }, { status: 500 })))
+
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      // 1) Alta fallida.
+      await user.type(screen.getByPlaceholderText(/Escribe una nueva tarea/), 'Pagar la luz')
+      await user.click(screen.getByRole('button', { name: 'Agregar' }))
+      await screen.findByRole('alert', { name: /tarea no guardada/i })
+
+      // 2) Y encima, un fallo del micrófono.
+      await user.click(screen.getByTitle('Iniciar grabación'))
+      const rec = FakeSpeechRecognition.instances.at(-1)
+      rec.emitError('network')
+      rec.emitEnd()
+
+      expect(await screen.findByRole('alert', { name: /dictado/i }))
+        .toHaveTextContent(/conexión/i)
+      expect(screen.getByRole('alert', { name: /tarea no guardada/i }))
+        .toHaveTextContent('Pagar la luz')
+      expect(screen.getAllByRole('alert')).toHaveLength(2)
+    })
+  })
+
   describe('completar, editar y borrar', () => {
     it('marca una tarea como completada', async () => {
       const user = userEvent.setup()

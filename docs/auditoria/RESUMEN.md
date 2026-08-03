@@ -151,7 +151,7 @@ Sus tests dejaron de afirmar la carencia y ahora afirman la corrección.
 
 ## Riesgos residuales conocidos
 
-1. **R-001 — `trust proxy` sin medir.** El de mayor impacto. Puede haber convertido un limiter degradado en uno evadible. Sin cerrar.
+1. **R-001 — `trust proxy` sin medir.** El de mayor impacto. Puede haber convertido un limiter degradado en uno evadible. **Sin cerrar, pero ya no requiere escribir código:** hay una sonda lista en `backend/src/middleware/proxyChain.js`. Se despliega con `LOG_PROXY_CHAIN=true`, se hace una request desde un navegador común y se lee `forwardedCount` del log: ese número es la cantidad de saltos que agrega la infraestructura, o sea el valor correcto de `trust proxy`. La sonda se calla sola a las 20 muestras y no registra ninguna dirección IP.
 2. **Sin cuota de almacenamiento por usuario.** F2-003 acotó la *velocidad* de escritura a 60/minuto, no el *total*. A ese ritmo, 250.000 tareas se alcanzan en menos de tres días. F3-003 protege la lectura, pero la base sigue creciendo sin techo.
 3. **Sin acceso a las tareas anteriores al tope.** El tope de F3-003 corta en 500; no hay paginación por cursor para alcanzar las más viejas. Es una feature faltante, no deuda de auditoría, pero es una limitación real hoy.
 4. **Tokens de verificación y reset guardados en claro** (F2-009), y el de verificación sin expiración pese a que el mail promete 24 horas (F1-010).
@@ -191,8 +191,10 @@ Vale más decirlo que poner un check falso.
 ### 4. ~~Cerrar el lifecycle del flujo de voz: F3-006 y F3-007~~ — hecho
 **Cerrado después de la auditoría.** F3-006 desconecta los handlers y usa `abort()` en el cleanup (`9f68bd1`); F3-007 le dio a `apiCall` un `AbortController` con timeout configurable, distinguiendo timeout, aborto y error HTTP. Con F1-019 y F1-020 encima, una tarea dictada ya no puede quedar en el limbo: si el POST falla o se estanca, se avisa y se puede reintentar.
 
-### 5. Convertir el lint en gate y unificar el contrato de errores
-**Impacto: medio · Esfuerzo: medio.** Corregir los 2 errores de `react-hooks` para que el lint bloquee en CI, y agregar el error middleware JSON que cierra F1-004 y F1-005 de una sola vez. Hoy un contrato inválido devuelve 500 y un JSON malformado devuelve HTML que el cliente no sabe leer.
+### 5. ~~Convertir el lint en gate~~ y unificar el contrato de errores
+**El lint ya es gate.** `continue-on-error` se sacó del job de CI: `npm run lint` termina en 0. Para llegar ahí se sacó `coverage/` del alcance —es salida generada— y se declararon globals de Node en configuración y tests, que usan `process.env` legítimamente.
+
+Queda el contrato de errores: **falta el error middleware JSON** que cierra F1-004 y F1-005 de una sola vez. Hoy un contrato inválido devuelve 500 y un JSON malformado devuelve HTML que el cliente no sabe leer.
 
 ---
 

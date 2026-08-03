@@ -520,6 +520,12 @@ input:focus {
   50% { opacity: 0.7; }
 }
 
+.saving-notice {
+  margin-top: 0.75rem;
+  color: #2193b0;
+  font-size: 0.9rem;
+}
+
 .voice-unsupported-notice {
   margin-top: 0.75rem;
   color: #5b6b73;
@@ -573,7 +579,10 @@ input:focus {
   white-space: nowrap;
 }
 
-.alert-error .alert-action {
+/* El :not() no es capricho: sin él esta regla le gana en especificidad a
+   .alert-action-ghost y le pisa el fondo transparente, dejando el botón
+   secundario rojo sobre rojo e ilegible. */
+.alert-error .alert-action:not(.alert-action-ghost) {
   background: #c0392b;
 }
 

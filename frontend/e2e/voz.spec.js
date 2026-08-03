@@ -97,7 +97,7 @@ test.describe('Fallos del reconocimiento de voz', () => {
     // El botón vuelve solo a su estado inicial…
     await expect(page.getByTitle('Iniciar grabación')).toBeVisible()
     // …y ahora la pantalla dice por qué no se pudo dictar.
-    await expect(page.getByRole('alert')).toContainText(/permiso/i)
+    await expect(page.getByRole('alert', { name: /dictado/i })).toContainText(/permiso/i)
     // Lo importante de siempre: la app no queda rota.
     await expect(page.getByText(/No hay tareas aún/)).toBeVisible()
   })
@@ -108,7 +108,7 @@ test.describe('Fallos del reconocimiento de voz', () => {
 
     await page.getByTitle('Iniciar grabación').click()
 
-    await expect(page.getByRole('alert')).toContainText(/micrófono/i)
+    await expect(page.getByRole('alert', { name: /dictado/i })).toContainText(/micrófono/i)
     await expect(page.getByTitle('Iniciar grabación')).toBeVisible()
     await expect(page.getByPlaceholder(/Escribe una nueva tarea/)).toBeEnabled()
   })
@@ -118,7 +118,7 @@ test.describe('Fallos del reconocimiento de voz', () => {
     await registrarEIniciarSesion(page)
 
     await page.getByTitle('Iniciar grabación').click()
-    await expect(page.getByRole('alert')).toContainText(/conexión/i)
+    await expect(page.getByRole('alert', { name: /dictado/i })).toContainText(/conexión/i)
     await expect(page.getByTitle('Iniciar grabación')).toBeVisible()
 
     // La vía alternativa sigue funcionando: el usuario no queda varado.
@@ -132,11 +132,11 @@ test.describe('Fallos del reconocimiento de voz', () => {
     await registrarEIniciarSesion(page)
 
     await page.getByTitle('Iniciar grabación').click()
-    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByRole('alert', { name: /dictado/i })).toBeVisible()
 
     await page.getByRole('button', { name: /cerrar aviso/i }).click()
 
-    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByRole('alert', { name: /dictado/i })).toHaveCount(0)
   })
 })
 
@@ -159,7 +159,7 @@ test.describe('Pérdida de conexión', () => {
     await page.evaluate(() => window.__dictar('tarea que se iba a perder'))
     await page.getByTitle('Detener grabación').click()
 
-    const aviso = page.getByRole('alert')
+    const aviso = page.getByRole('alert', { name: /tarea no guardada/i })
     await expect(aviso).toContainText(/no se pudo guardar/i)
     // El texto dictado sigue a la vista: es lo que se va a reintentar.
     await expect(aviso).toContainText('Tarea que se iba a perder.')
@@ -178,7 +178,7 @@ test.describe('Pérdida de conexión', () => {
     await page.getByTitle('Iniciar grabación').click()
     await page.evaluate(() => window.__dictar('tarea recuperada'))
     await page.getByTitle('Detener grabación').click()
-    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByRole('alert', { name: /tarea no guardada/i })).toBeVisible()
 
     cortar = false
     // Sin esperar: el reintento inmediato del mismo texto no lo puede comer la
@@ -187,7 +187,7 @@ test.describe('Pérdida de conexión', () => {
 
     await expect(page.getByText('Tarea recuperada.')).toBeVisible()
     await expect(page.getByText('Tareas (1)')).toBeVisible()
-    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByRole('alert', { name: /tarea no guardada/i })).toHaveCount(0)
   })
 
   test('[F1-019 corregido] descartar cierra el aviso sin crear la tarea', async ({ page }) => {
@@ -201,11 +201,11 @@ test.describe('Pérdida de conexión', () => {
     await page.getByTitle('Iniciar grabación').click()
     await page.evaluate(() => window.__dictar('tarea descartada'))
     await page.getByTitle('Detener grabación').click()
-    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByRole('alert', { name: /tarea no guardada/i })).toBeVisible()
 
     await page.getByRole('button', { name: /descartar/i }).click()
 
-    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByRole('alert', { name: /tarea no guardada/i })).toHaveCount(0)
     await expect(page.getByText(/No hay tareas aún/)).toBeVisible()
   })
 

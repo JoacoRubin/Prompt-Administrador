@@ -159,10 +159,18 @@ describe('apiCall', () => {
     await expect(apiCall('/tasks')).rejects.toThrow('Error 500')
   })
 
-  it('convierte una caída de red en un error legible', async () => {
+  // El mensaje de fetch ante una caída de red es "Failed to fetch": del
+  // navegador, en inglés, y sin ninguna acción posible. Como este mensaje se le
+  // muestra a la persona en el aviso de tarea no guardada, tiene que ser
+  // castellano y accionable.
+  it('convierte una caída de red en un mensaje accionable, no en "Failed to fetch"', async () => {
     server.use(http.get(`${API}/tasks`, () => HttpResponse.error()))
 
-    await expect(apiCall('/tasks')).rejects.toThrow(/Error de conexión|Failed to fetch/)
+    const error = await apiCall('/tasks').catch((e) => e)
+
+    expect(error.message).toMatch(/no se pudo conectar/i)
+    expect(error.message).not.toMatch(/failed to fetch/i)
+    expect(error.name).toBe('NetworkError')
   })
 
   it('no llama a la red si el token ya expiró', async () => {

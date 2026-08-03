@@ -26,12 +26,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
-      # El proyecto arrastra 2 errores de eslint previos a la auditoría
-      # (react-hooks/set-state-in-effect en Home y VerifyEmail). El lint corre y
-      # se reporta, pero todavía no bloquea: convertirlo en gate exige
-      # corregirlos primero. Ver docs/auditoria/04-tests.md.
+      # Ahora es gate: `npm run lint` termina en 0 sin excepciones.
+      # Para llegar acá hubo que sacar `coverage/` del alcance —salida generada—
+      # y declarar globals de Node en la configuración y los tests, que usan
+      # `process.env` legítimamente. Ver docs/auditoria/04-tests.md.
       - name: eslint
-        continue-on-error: true
         run: npm run lint --workspaces=false
         working-directory: frontend
 

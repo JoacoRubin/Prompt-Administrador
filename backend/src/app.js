@@ -31,12 +31,20 @@ export const createApp = ({ logging = true, authLimit, guestLimit, taskWriteLimi
   const server = express()
 
   if (process.env.RENDER === "true") {
-    // Cloudflare y el load balancer de Render agregan dos saltos de proxy.
-    // OJO (R-001): este 2 está deducido, no medido. Si la cadena real tiene
-    // menos saltos, `req.ip` lee una posición que controla el cliente y el rate
-    // limit de /auth se vuelve evadible. Para medirlo, desplegar con
-    // LOG_PROXY_CHAIN=true y leer `forwardedCount` de una request normal.
-    server.set("trust proxy", 2)
+    // R-001 CERRADO. Este 3 está MEDIDO, no deducido: siete muestras
+    // consecutivas de la sonda `proxy_chain_probe` contra el Render real el
+    // 2026-08-03, todas con forwardedCount 3 y sin variación entre requests.
+    //
+    // Sin X-Forwarded-For del cliente, la infraestructura agrega tres entradas:
+    // [IP-del-cliente, proxy-1, proxy-2]. El 2 anterior hacía que Express
+    // resolviera `proxy-1` —la MISMA dirección para todos los clientes—, así
+    // que el límite de /auth era global en lugar de por cliente: un solo
+    // abusador dejaba a todos los demás sin poder iniciar sesión.
+    //
+    // Un valor MAYOR a 3 sí sería peligroso: alcanzaría posiciones que el
+    // cliente puede inyectar y volvería el límite evadible. Por eso el test de
+    // regresión fija el número exacto y no un rango.
+    server.set("trust proxy", 3)
   }
 
   // Sonda de diagnóstico de R-001. Apagada salvo que se la encienda a propósito,

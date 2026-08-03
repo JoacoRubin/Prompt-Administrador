@@ -179,20 +179,27 @@ Cada Crítico o Alto arreglado tiene un test que **fallaría si el bug volviera*
 
 ## Tests que documentan hallazgos ABIERTOS
 
-Diez tests llevan `[F1-0XX abierto]` o `[F3-006 abierto]` en el nombre. **No están mal escritos.** Fijan el comportamiento actual de hallazgos clasificados Medios que se decidió no corregir.
+Diez tests llevaban `[F1-0XX abierto]` o `[F3-006 abierto]` en el nombre. **No estaban mal escritos.** Fijaban el comportamiento de hallazgos Medios que se decidió no corregir, para que el día que alguien los arreglara la suite fallara y lo obligara a actualizarlos a conciencia.
+
+Quedan abiertos éstos:
 
 | Test | Hallazgo | Qué fija |
 |---|---|---|
 | acepta texto de solo espacios | F1-006 | `POST /tasks` con `"   "` devuelve 201 |
 | persiste `text=null` | F1-006 | `findOneAndUpdate` sin `runValidators` viola el `required` del schema |
 | payload base64url rompe `atob` | F1-023 | El cliente rechaza un token que el servidor considera válido |
-| pierde resultados múltiples | F1-016 | Sólo se procesa el último resultado del evento |
-| resultado tardío tras desmontar | F3-006 | `onResult` se ejecuta post-unmount, y encima sin handle de medición |
-| permiso denegado / captura / red | F1-020 | No hay explicación visible para el usuario |
-| botón habilitado sin soporte | F1-020 | `isSupported` existe pero `Home` lo ignora |
-| POST fallido tras dictar | F1-019 | La tarea se pierde en silencio |
 
-Cuando alguien corrija esos hallazgos, **estos tests van a fallar**. Es deliberado: obliga a actualizarlos a conciencia en vez de que el arreglo pase inadvertido.
+Y éstos ya se cerraron: los tests pasaron a afirmar la corrección.
+
+| Test | Hallazgo | Qué afirma ahora |
+|---|---|---|
+| conserva todos los resultados del evento | F1-016 | Se recorre desde `resultIndex` y no se pierde texto dictado |
+| resultado tardío tras desmontar | F3-006 | El cleanup desconecta los handlers y usa `abort()`: no hay tarea fantasma |
+| permiso denegado / captura / red | F1-020 | Cada fallo se explica en pantalla y dice qué hacer |
+| botón sin soporte | F1-020 | `Home` consume `isSupported` y deshabilita el micrófono |
+| POST fallido tras dictar | F1-019 | Se avisa, el texto no se pierde y hay reintento |
+
+La regla no cambia: **si un test falla, se arregla el código o se corrige el test a conciencia.** Nunca se borra ni se le pone `.skip`.
 
 ## Los tres fallos que aparecieron, y cómo se resolvieron
 

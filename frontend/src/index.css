@@ -503,9 +503,88 @@ input:focus {
   animation: pulse 1.5s infinite;
 }
 
+/* Sin soporte de Web Speech el botón queda inerte a propósito: tiene que
+   parecerlo, no simular que sigue disponible (F1-020). */
+.btn-voice:disabled {
+  background: #9aa7ac;
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-voice:disabled:hover {
+  background: #9aa7ac;
+}
+
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.7; }
+}
+
+.voice-unsupported-notice {
+  margin-top: 0.75rem;
+  color: #5b6b73;
+  font-size: 0.9rem;
+}
+
+/* Avisos accionables de voz y de alta fallida (F1-019, F1-020). */
+.alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.95rem;
+}
+
+.alert-warning {
+  background: #fff6e5;
+  border-left: 4px solid #f0a202;
+  color: #7a5200;
+}
+
+.alert-error {
+  background: #fdecea;
+  border-left: 4px solid #e74c3c;
+  color: #8b241a;
+}
+
+.alert-text {
+  margin: 0;
+  flex: 1 1 16rem;
+  line-height: 1.4;
+}
+
+.alert-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.alert-action {
+  background: #7a5200;
+  color: #fff;
+  border: none;
+  padding: 0.4rem 0.9rem;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.alert-error .alert-action {
+  background: #c0392b;
+}
+
+.alert-action:hover {
+  opacity: 0.85;
+}
+
+.alert-action-ghost {
+  background: transparent;
+  color: inherit;
+  border: 1px solid currentColor;
 }
 
 .tasks-section {

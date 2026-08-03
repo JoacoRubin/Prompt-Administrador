@@ -85,11 +85,10 @@ test.describe('Recorrido de dictado por voz', () => {
 })
 
 test.describe('Fallos del reconocimiento de voz', () => {
-  // Hallazgo F1-020, Medio, ABIERTO: los errores del reconocedor sólo llegan a
-  // la consola. Estos tests documentan que hoy NO hay mensaje para el usuario.
-  // Cuando se corrija F1-020, van a fallar y habrá que actualizarlos a conciencia.
+  // F1-020 CORREGIDO: antes estos errores sólo llegaban a la consola y la
+  // pantalla quedaba muda. Ahora cada fallo se explica y dice qué hacer.
 
-  test('[F1-020 abierto] permiso de micrófono denegado no muestra explicación', async ({ page }) => {
+  test('[F1-020 corregido] permiso de micrófono denegado se explica en pantalla', async ({ page }) => {
     await installFakeRecognition(page, { failWith: 'not-allowed' })
     await registrarEIniciarSesion(page)
 
@@ -97,33 +96,47 @@ test.describe('Fallos del reconocimiento de voz', () => {
 
     // El botón vuelve solo a su estado inicial…
     await expect(page.getByTitle('Iniciar grabación')).toBeVisible()
-    // …pero la pantalla no explica nada. Se afirma la carencia, no se la aplaude.
-    await expect(page.getByText(/micrófono|permiso|denegad/i)).toHaveCount(0)
-    // Lo importante: la app no queda rota.
+    // …y ahora la pantalla dice por qué no se pudo dictar.
+    await expect(page.getByRole('alert')).toContainText(/permiso/i)
+    // Lo importante de siempre: la app no queda rota.
     await expect(page.getByText(/No hay tareas aún/)).toBeVisible()
   })
 
-  test('[F1-020 abierto] fallo de captura de audio deja la app usable', async ({ page }) => {
+  test('[F1-020 corregido] fallo de captura avisa y deja la app usable', async ({ page }) => {
     await installFakeRecognition(page, { failWith: 'audio-capture' })
     await registrarEIniciarSesion(page)
 
     await page.getByTitle('Iniciar grabación').click()
 
+    await expect(page.getByRole('alert')).toContainText(/micrófono/i)
     await expect(page.getByTitle('Iniciar grabación')).toBeVisible()
     await expect(page.getByPlaceholder(/Escribe una nueva tarea/)).toBeEnabled()
   })
 
-  test('[F1-020 abierto] error de red del reconocedor no bloquea la escritura manual', async ({ page }) => {
+  test('[F1-020 corregido] error de red avisa y no bloquea la escritura manual', async ({ page }) => {
     await installFakeRecognition(page, { failWith: 'network' })
     await registrarEIniciarSesion(page)
 
     await page.getByTitle('Iniciar grabación').click()
+    await expect(page.getByRole('alert')).toContainText(/conexión/i)
     await expect(page.getByTitle('Iniciar grabación')).toBeVisible()
 
     // La vía alternativa sigue funcionando: el usuario no queda varado.
     await page.getByPlaceholder(/Escribe una nueva tarea/).fill('Escrita a mano')
     await page.getByRole('button', { name: 'Agregar' }).click()
     await expect(page.getByText('Escrita a mano')).toBeVisible()
+  })
+
+  test('[F1-020 corregido] el aviso se puede cerrar', async ({ page }) => {
+    await installFakeRecognition(page, { failWith: 'network' })
+    await registrarEIniciarSesion(page)
+
+    await page.getByTitle('Iniciar grabación').click()
+    await expect(page.getByRole('alert')).toBeVisible()
+
+    await page.getByRole('button', { name: /cerrar aviso/i }).click()
+
+    await expect(page.getByRole('alert')).toHaveCount(0)
   })
 })
 
@@ -132,9 +145,9 @@ test.describe('Pérdida de conexión', () => {
     await installFakeRecognition(page)
   })
 
-  // Hallazgo F1-019, Medio, ABIERTO: el POST fallido sólo se loguea. No hay
-  // estado de error ni reintento visible para el usuario.
-  test('[F1-019 abierto] si el POST falla, la tarea dictada se pierde en silencio', async ({ page }) => {
+  // F1-019 CORREGIDO: antes el POST fallido sólo se logueaba y la tarea dictada
+  // desaparecía sin dejar rastro. Ahora se avisa y se puede reintentar.
+  test('[F1-019 corregido] si el POST falla, se avisa y no se pierde el texto', async ({ page }) => {
     await registrarEIniciarSesion(page)
 
     await page.route('**/tasks', async (route) => {
@@ -143,13 +156,56 @@ test.describe('Pérdida de conexión', () => {
     })
 
     await page.getByTitle('Iniciar grabación').click()
-    await page.evaluate(() => window.__dictar('tarea que se va a perder'))
+    await page.evaluate(() => window.__dictar('tarea que se iba a perder'))
     await page.getByTitle('Detener grabación').click()
 
-    await page.waitForTimeout(500)
+    const aviso = page.getByRole('alert')
+    await expect(aviso).toContainText(/no se pudo guardar/i)
+    // El texto dictado sigue a la vista: es lo que se va a reintentar.
+    await expect(aviso).toContainText('Tarea que se iba a perder.')
+    await expect(page.getByRole('button', { name: /reintentar/i })).toBeVisible()
+  })
 
-    // Ni la tarea ni un aviso de error.
-    await expect(page.getByText('Tarea que se va a perder.')).toHaveCount(0)
+  test('[F1-019 corregido] reintentar recupera la tarea cuando vuelve la red', async ({ page }) => {
+    await registrarEIniciarSesion(page)
+
+    let cortar = true
+    await page.route('**/tasks', async (route) => {
+      if (route.request().method() === 'POST' && cortar) return route.abort('failed')
+      return route.fallback()
+    })
+
+    await page.getByTitle('Iniciar grabación').click()
+    await page.evaluate(() => window.__dictar('tarea recuperada'))
+    await page.getByTitle('Detener grabación').click()
+    await expect(page.getByRole('alert')).toBeVisible()
+
+    cortar = false
+    // Sin esperar: el reintento inmediato del mismo texto no lo puede comer la
+    // ventana de deduplicación, o el botón no serviría para nada.
+    await page.getByRole('button', { name: /reintentar/i }).click()
+
+    await expect(page.getByText('Tarea recuperada.')).toBeVisible()
+    await expect(page.getByText('Tareas (1)')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  })
+
+  test('[F1-019 corregido] descartar cierra el aviso sin crear la tarea', async ({ page }) => {
+    await registrarEIniciarSesion(page)
+
+    await page.route('**/tasks', async (route) => {
+      if (route.request().method() === 'POST') return route.abort('failed')
+      return route.fallback()
+    })
+
+    await page.getByTitle('Iniciar grabación').click()
+    await page.evaluate(() => window.__dictar('tarea descartada'))
+    await page.getByTitle('Detener grabación').click()
+    await expect(page.getByRole('alert')).toBeVisible()
+
+    await page.getByRole('button', { name: /descartar/i }).click()
+
+    await expect(page.getByRole('alert')).toHaveCount(0)
     await expect(page.getByText(/No hay tareas aún/)).toBeVisible()
   })
 
@@ -177,8 +233,9 @@ test.describe('Pérdida de conexión', () => {
 })
 
 test.describe('Sin soporte de Web Speech', () => {
-  // Hallazgo F1-020: el hook expone isSupported pero Home lo ignora.
-  test('[F1-020 abierto] el botón sigue habilitado aunque no haya soporte', async ({ page }) => {
+  // F1-020 CORREGIDO: el hook siempre expuso isSupported, pero Home lo ignoraba
+  // y dejaba un botón que no hacía absolutamente nada.
+  test('[F1-020 corregido] el botón se deshabilita y se explica por qué', async ({ page }) => {
     await page.addInitScript(() => {
       delete window.SpeechRecognition
       delete window.webkitSpeechRecognition
@@ -186,12 +243,14 @@ test.describe('Sin soporte de Web Speech', () => {
 
     await registrarEIniciarSesion(page)
 
-    // Presente y clickeable, pero no hace nada.
-    const boton = page.getByTitle('Iniciar grabación')
+    const boton = page.getByTitle(/no soporta/i)
     await expect(boton).toBeVisible()
-    await expect(boton).toBeEnabled()
+    await expect(boton).toBeDisabled()
+    await expect(page.getByText(/no soporta el dictado por voz/i)).toBeVisible()
 
-    await boton.click()
-    await expect(page.getByTitle('Iniciar grabación')).toBeVisible()
+    // La vía alternativa queda a mano.
+    await page.getByPlaceholder(/Escribe una nueva tarea/).fill('Escrita a mano')
+    await page.getByRole('button', { name: 'Agregar' }).click()
+    await expect(page.getByText('Escrita a mano')).toBeVisible()
   })
 })

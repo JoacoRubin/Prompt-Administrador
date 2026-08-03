@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { getAuthHeaders, isTokenValid, isAuthenticated, apiCall, logout } from '../../src/utils/auth.js'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { getAuthHeaders, isTokenValid, isAuthenticated, apiCall, logout, API_TIMEOUT_MS } from '../../src/utils/auth.js'
 import { server, db, makeTask, API } from '../mocks/server.js'
 import { http, HttpResponse } from 'msw'
 
@@ -175,5 +175,123 @@ describe('apiCall', () => {
 
     await expect(apiCall('/tasks')).rejects.toThrow('Sesión expirada')
     expect(llamado).toBe(false)
+  })
+
+  // F3-007 CORREGIDO: antes `fetch` iba sin `signal` ni timeout, así que una
+  // request estancada dejaba a la persona esperando para siempre, sin tarea,
+  // sin error y sin forma de cortar.
+  describe('[F3-007 corregido] timeout y cancelación', () => {
+    /** Handler que nunca responde: simula el servidor que se cuelga. */
+    const servidorColgado = (metodo = 'get') => {
+      server.use(http[metodo](`${API}/tasks`, () => new Promise(() => {})))
+    }
+
+    it('corta la request si el servidor no responde a tiempo', async () => {
+      servidorColgado()
+
+      await expect(apiCall('/tasks', { timeoutMs: 40 }))
+        .rejects.toThrow(/tardó demasiado/i)
+    })
+
+    it('el timeout se distingue de cualquier otro error', async () => {
+      servidorColgado()
+
+      const error = await apiCall('/tasks', { timeoutMs: 40 }).catch((e) => e)
+
+      expect(error.name).toBe('TimeoutError')
+    })
+
+    it('el timeout es configurable por llamada', async () => {
+      servidorColgado()
+
+      const empezo = Date.now()
+      await apiCall('/tasks', { timeoutMs: 40 }).catch(() => {})
+      const tardo = Date.now() - empezo
+
+      // Muy por debajo del default: prueba que el valor recibido se respeta.
+      expect(tardo).toBeLessThan(API_TIMEOUT_MS)
+    })
+
+    it('tiene un timeout por defecto, no espera para siempre', () => {
+      expect(Number.isFinite(API_TIMEOUT_MS)).toBe(true)
+      expect(API_TIMEOUT_MS).toBeGreaterThan(0)
+    })
+
+    it('una respuesta a tiempo no se ve afectada', async () => {
+      db.seed([makeTask('Llega bien')])
+
+      const res = await apiCall('/tasks', { timeoutMs: 5000 })
+
+      expect(res.data[0].text).toBe('Llega bien')
+    })
+
+    // Si el timer no se limpia, cada llamada deja uno colgado: es la misma
+    // clase de fuga que F3-008, y no tiene sentido introducirla acá.
+    it('limpia el timer cuando la respuesta llega a tiempo', async () => {
+      const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+      db.seed([makeTask('Llega bien')])
+
+      await apiCall('/tasks')
+
+      expect(clearSpy).toHaveBeenCalled()
+      clearSpy.mockRestore()
+    })
+
+    it('respeta el signal de quien llama', async () => {
+      servidorColgado()
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(), 20)
+
+      const error = await apiCall('/tasks', { signal: controller.signal }).catch((e) => e)
+
+      expect(error.name).toBe('AbortError')
+    })
+
+    it('un aborto del llamador NO se reporta como timeout', async () => {
+      servidorColgado()
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(), 20)
+
+      const error = await apiCall('/tasks', { signal: controller.signal }).catch((e) => e)
+
+      expect(error.name).not.toBe('TimeoutError')
+      expect(error.message).not.toMatch(/tardó demasiado/i)
+    })
+
+    it('no sale a la red con un signal ya abortado', async () => {
+      let llamado = false
+      server.use(http.get(`${API}/tasks`, () => {
+        llamado = true
+        return HttpResponse.json({ success: true, data: [] })
+      }))
+
+      const error = await apiCall('/tasks', { signal: AbortSignal.abort() }).catch((e) => e)
+
+      expect(error.name).toBe('AbortError')
+      expect(llamado).toBe(false)
+    })
+
+    it('un error HTTP sigue siendo un error HTTP, no un aborto', async () => {
+      server.use(http.get(`${API}/tasks`, () =>
+        HttpResponse.json({ error: 'Texto inválido' }, { status: 400 })))
+
+      const error = await apiCall('/tasks').catch((e) => e)
+
+      expect(error.name).not.toBe('AbortError')
+      expect(error.name).not.toBe('TimeoutError')
+      expect(error.message).toBe('Texto inválido')
+    })
+
+    it('no manda timeoutMs ni signal como opciones de fetch', async () => {
+      let metodo
+      server.use(http.post(`${API}/tasks`, ({ request }) => {
+        metodo = request.method
+        return HttpResponse.json({ ok: true }, { status: 201 })
+      }))
+
+      await apiCall('/tasks', { method: 'POST', timeoutMs: 5000 })
+
+      expect(metodo).toBe('POST')
+    })
   })
 })

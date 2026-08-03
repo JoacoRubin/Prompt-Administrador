@@ -15,6 +15,7 @@ class FakeSpeechRecognition {
     this.interimResults = false
     this.onresult = null
     this.onerror = null
+    this.onnomatch = null
     this.onend = null
     this.started = 0
     this.stopped = 0
@@ -38,6 +39,7 @@ class FakeSpeechRecognition {
   }
 
   emitError (code) { this.onerror?.({ error: code }) }
+  emitNoMatch () { this.onnomatch?.({}) }
   emitEnd () { this.onend?.() }
 }
 
@@ -356,6 +358,105 @@ describe('useSpeechRecognition', () => {
       act(() => ultimaInstancia().emitEnd())
 
       expect(onResult).not.toHaveBeenCalled()
+    })
+  })
+
+  // F1-020 CORREGIDO: antes los errores del reconocedor sólo llegaban a la
+  // consola y el usuario se quedaba mirando un botón que no hacía nada. Ahora el
+  // hook expone un error tipado que la pantalla puede mostrar.
+  describe('[F1-020 corregido] estado de error tipado', () => {
+    const dispararError = (codigo) => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      act(() => result.current.start())
+      act(() => ultimaInstancia().emitError(codigo))
+      return result
+    }
+
+    it('arranca sin error', () => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+      expect(result.current.error).toBeNull()
+    })
+
+    it.each([
+      ['not-allowed', /permiso/i],
+      ['service-not-allowed', /permiso/i],
+      ['audio-capture', /micrófono/i],
+      ['network', /conexión/i],
+      ['no-speech', /no se escuchó/i],
+      ['language-not-supported', /idioma/i]
+    ])('expone el código %s con un mensaje para el usuario', (codigo, mensaje) => {
+      const result = dispararError(codigo)
+
+      expect(result.current.error?.code).toBe(codigo)
+      expect(result.current.error?.message).toMatch(mensaje)
+    })
+
+    it('un código desconocido cae en un mensaje genérico, no en undefined', () => {
+      const result = dispararError('marciano-inesperado')
+
+      expect(result.current.error?.code).toBe('marciano-inesperado')
+      expect(result.current.error?.message).toMatch(/\S/)
+    })
+
+    // Abortar es lo que hace el propio hook al desmontar o al reiniciar. No es
+    // una falla que le importe al usuario: avisarle sería ruido.
+    it('NO expone error cuando el reconocedor se aborta', () => {
+      const result = dispararError('aborted')
+
+      expect(result.current.error).toBeNull()
+    })
+
+    it('onnomatch expone un mensaje recuperable', () => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+
+      act(() => result.current.start())
+      act(() => ultimaInstancia().emitNoMatch())
+
+      expect(result.current.error?.code).toBe('nomatch')
+      expect(result.current.error?.message).toMatch(/no se entendió/i)
+    })
+
+    it('clearError borra el error', () => {
+      const result = dispararError('network')
+      expect(result.current.error).not.toBeNull()
+
+      act(() => result.current.clearError())
+
+      expect(result.current.error).toBeNull()
+    })
+
+    it('un start nuevo limpia el error de la sesión anterior', () => {
+      const result = dispararError('no-speech')
+      expect(result.current.error).not.toBeNull()
+
+      act(() => result.current.start())
+
+      expect(result.current.error).toBeNull()
+    })
+
+    it('avisa cuando el navegador no soporta reconocimiento', () => {
+      delete window.SpeechRecognition
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+
+      act(() => result.current.start())
+
+      expect(result.current.error?.code).toBe('not-supported')
+      expect(result.current.error?.message).toMatch(/no soporta/i)
+    })
+
+    it('avisa cuando start() del navegador lanza', () => {
+      const { result } = renderHook(() => useSpeechRecognition({ onResult }))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(ultimaInstancia(), 'start').mockImplementation(() => {
+        throw new Error('InvalidStateError')
+      })
+
+      act(() => result.current.start())
+
+      expect(result.current.error?.code).toBe('start-failed')
+      expect(result.current.isListening).toBe(false)
     })
   })
 

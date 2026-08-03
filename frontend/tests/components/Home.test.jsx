@@ -11,6 +11,7 @@ class FakeSpeechRecognition {
   constructor () {
     this.onresult = null
     this.onerror = null
+    this.onnomatch = null
     this.onend = null
     this.started = 0
     FakeSpeechRecognition.instances.push(this)
@@ -23,6 +24,8 @@ class FakeSpeechRecognition {
     alternativas.isFinal = true
     this.onresult?.({ results: [alternativas], resultIndex: 0 })
   }
+  emitError (code) { this.onerror?.({ error: code }) }
+  emitNoMatch () { this.onnomatch?.({}) }
   emitEnd () { this.onend?.() }
 }
 
@@ -234,6 +237,201 @@ describe('Home', () => {
 
       await new Promise((r) => setTimeout(r, 50))
       expect(screen.getByText(/No hay tareas aún/)).toBeInTheDocument()
+    })
+  })
+
+  // F1-020 CORREGIDO: antes estos fallos sólo llegaban a la consola. El usuario
+  // apretaba el micrófono, no pasaba nada, y no había forma de saber por qué.
+  describe('[F1-020 corregido] fallos del reconocimiento visibles', () => {
+    const dictarConError = async (codigo) => {
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await user.click(screen.getByTitle('Iniciar grabación'))
+      const rec = FakeSpeechRecognition.instances.at(-1)
+      rec.emitError(codigo)
+      rec.emitEnd()
+      return user
+    }
+
+    it.each([
+      ['not-allowed', /permiso/i],
+      ['audio-capture', /micrófono/i],
+      ['network', /conexión/i]
+    ])('explica el error %s en pantalla', async (codigo, mensaje) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      await dictarConError(codigo)
+
+      const aviso = await screen.findByRole('alert')
+      expect(aviso).toHaveTextContent(mensaje)
+    })
+
+    it('el aviso se puede cerrar', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const user = await dictarConError('network')
+      await screen.findByRole('alert')
+
+      await user.click(screen.getByRole('button', { name: /cerrar aviso/i }))
+
+      await waitFor(() =>
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    })
+
+    it('un dictado nuevo limpia el aviso anterior', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const user = await dictarConError('no-speech')
+      await screen.findByRole('alert')
+
+      await user.click(screen.getByTitle('Iniciar grabación'))
+
+      await waitFor(() =>
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    })
+
+    it('la app sigue usable: se puede escribir a mano tras el error', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const user = await dictarConError('audio-capture')
+      await screen.findByRole('alert')
+
+      await user.type(screen.getByPlaceholderText(/Escribe una nueva tarea/), 'Escrita a mano')
+      await user.click(screen.getByRole('button', { name: 'Agregar' }))
+
+      expect(await screen.findByText('Escrita a mano')).toBeInTheDocument()
+    })
+
+    it('deshabilita el micrófono cuando el navegador no soporta dictado', async () => {
+      delete window.SpeechRecognition
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      const boton = screen.getByTitle(/no soporta/i)
+      expect(boton).toBeDisabled()
+    })
+  })
+
+  // F1-019 CORREGIDO: antes un POST fallido sólo se logueaba. El usuario dictaba,
+  // la tarea no aparecía, y no había ni aviso ni forma de recuperarla.
+  describe('[F1-019 corregido] alta fallida con aviso y reintento', () => {
+    const fallarPost = (veces = Infinity) => {
+      let fallos = 0
+      server.use(http.post(`${API}/tasks`, async ({ request }) => {
+        if (fallos < veces) {
+          fallos += 1
+          return HttpResponse.json({ error: 'Boom' }, { status: 500 })
+        }
+        const { text } = await request.json()
+        const task = makeTask(text)
+        db.tasks.push(task)
+        return HttpResponse.json(task, { status: 201 })
+      }))
+    }
+
+    const dictar = async (user, texto) => {
+      await user.click(screen.getByTitle('Iniciar grabación'))
+      const rec = FakeSpeechRecognition.instances.at(-1)
+      rec.emitResult(texto)
+      rec.emitEnd()
+    }
+
+    it('avisa que la tarea dictada no se guardó, sin perder el texto', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fallarPost()
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await dictar(user, 'comprar leche')
+
+      const aviso = await screen.findByRole('alert')
+      expect(aviso).toHaveTextContent(/no se pudo guardar/i)
+      expect(aviso).toHaveTextContent('Comprar leche.')
+    })
+
+    it('reintentar guarda la tarea cuando el servidor se recupera', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fallarPost(1)
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await dictar(user, 'comprar leche')
+      await screen.findByRole('alert')
+
+      await user.click(screen.getByRole('button', { name: /reintentar/i }))
+
+      expect(await screen.findByText('Comprar leche.')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    })
+
+    // La red de deduplicación marca el texto ANTES del await. Si el fallo no
+    // limpia esa marca, el reintento entra dentro de la ventana de 2 s, se
+    // descarta en silencio y el botón le miente al usuario.
+    it('el reintento inmediato NO lo descarta la deduplicación', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fallarPost(1)
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await dictar(user, 'comprar leche')
+      await screen.findByRole('alert')
+
+      // Sin esperar a que venza DUPLICATE_WINDOW_MS.
+      await user.click(screen.getByRole('button', { name: /reintentar/i }))
+
+      expect(await screen.findByText('Comprar leche.')).toBeInTheDocument()
+      expect(screen.getByText('Tareas (1)')).toBeInTheDocument()
+    })
+
+    it('descartar cierra el aviso sin crear la tarea', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fallarPost()
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await dictar(user, 'comprar leche')
+      await screen.findByRole('alert')
+
+      await user.click(screen.getByRole('button', { name: /descartar/i }))
+
+      await waitFor(() =>
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+      expect(screen.getByText(/No hay tareas aún/)).toBeInTheDocument()
+    })
+
+    it('también avisa cuando falla el alta escrita a mano', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fallarPost()
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await user.type(screen.getByPlaceholderText(/Escribe una nueva tarea/), 'Pagar la luz')
+      await user.click(screen.getByRole('button', { name: 'Agregar' }))
+
+      const aviso = await screen.findByRole('alert')
+      expect(aviso).toHaveTextContent(/no se pudo guardar/i)
+      expect(aviso).toHaveTextContent('Pagar la luz')
+    })
+
+    it('un alta exitosa posterior limpia el aviso', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fallarPost(1)
+      const user = userEvent.setup()
+      renderHome()
+      await screen.findByText(/No hay tareas aún/)
+
+      await dictar(user, 'primera fallida')
+      await screen.findByRole('alert')
+
+      await dictar(user, 'segunda con red')
+
+      expect(await screen.findByText('Segunda con red.')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     })
   })
 

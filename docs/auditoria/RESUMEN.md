@@ -122,23 +122,30 @@ No se puede cerrar desde el repo: `X-Forwarded-For` es lo que el servidor *recib
 
 ### Medios y Bajos documentados sin corregir
 
-Se decidió no tocarlos para no ampliar la superficie de cambio. **Diez tienen tests que fijan su comportamiento actual**, así que si alguien los arregla, la suite falla y lo obliga a actualizarla a conciencia.
+Se decidió no tocarlos para no ampliar la superficie de cambio. Los que tienen test fijan su comportamiento actual, así que si alguien los arregla, la suite falla y lo obliga a actualizarla a conciencia.
 
 | ID | Qué | ¿Test? |
 |---|---|---|
 | F1-004 | Body ausente devuelve 500 en vez de 400/415 | ✅ |
 | F1-005 | JSON malformado devuelve HTML, no JSON | ✅ |
 | F1-006 | Acepta texto de solo espacios; `PATCH text:null` persiste contra el `required` del schema | ✅ |
-| F1-016 | Sólo se procesa el último resultado del evento de voz | ✅ |
-| F1-019 | Un POST fallido tras dictar pierde la tarea en silencio | ✅ |
-| F1-020 | Errores de micrófono sin explicación visible; botón habilitado sin soporte | ✅ |
 | F1-023 | Payload base64url rompe `atob` en el cliente | ✅ |
-| F3-006 | Cleanup de `SpeechRecognition` sin desconectar handlers: resultado tardío tras desmontar | ✅ |
 | F1-007 a F1-014, F1-017, F1-018, F1-021, F1-022, F1-024, F1-025 | Correctitud varia | Parcial |
 | F2-005 a F2-009, F2-014 a F2-017 | Seguridad de defensa en profundidad | Parcial |
 | F3-005 | Bundle único de 254 kB sin code splitting | ❌ |
-| F3-007 | `apiCall` sin `AbortController` ni timeout | ❌ |
 | F3-008 | Dos `setTimeout` de redirección sin `clearTimeout` | ❌ |
+
+### Corregidos después de cerrar la auditoría
+
+Sus tests dejaron de afirmar la carencia y ahora afirman la corrección.
+
+| ID | Qué era | Dónde se cerró |
+|---|---|---|
+| F1-016 | Sólo se procesaba el último resultado del evento de voz | `9f68bd1` |
+| F3-006 | Cleanup de `SpeechRecognition` sin desconectar handlers: resultado tardío tras desmontar | `9f68bd1` |
+| F1-019 | Un POST fallido tras dictar perdía la tarea en silencio | Aviso con reintento en `Home` |
+| F1-020 | Errores de micrófono sin explicación visible; botón habilitado sin soporte | Error tipado en el hook, botón deshabilitado sin soporte |
+| F3-007 | `apiCall` sin `AbortController` ni timeout | Timeout configurable (15 s por defecto) y `TimeoutError` / `AbortError` distinguibles |
 
 ---
 
@@ -181,8 +188,8 @@ Vale más decirlo que poner un check falso.
 ### 3. Resolver F2-004: gobernanza del procesamiento de voz
 **Impacto: alto · Esfuerzo: medio.** Es el otro Alto abierto y el único con aristas legales. Hay que decidir entre local-only, STT propio con contrato y región, o consentimiento informado que declare la dependencia del navegador. No se puede imponer desde el código sin esa decisión.
 
-### 4. Cerrar el lifecycle del flujo de voz: F3-006 y F3-007
-**Impacto: medio · Esfuerzo: bajo.** Desconectar handlers y usar `abort()` en el cleanup, más `AbortController` con timeout en `apiCall`. Hoy una tarea puede persistirse después de que el usuario abandonó la pantalla, y un POST estancado lo deja sin tarea, sin error y sin reintento. Ambos ya tienen tests que fijan el comportamiento actual: al corregirlos, fallan y hay que actualizarlos.
+### 4. ~~Cerrar el lifecycle del flujo de voz: F3-006 y F3-007~~ — hecho
+**Cerrado después de la auditoría.** F3-006 desconecta los handlers y usa `abort()` en el cleanup (`9f68bd1`); F3-007 le dio a `apiCall` un `AbortController` con timeout configurable, distinguiendo timeout, aborto y error HTTP. Con F1-019 y F1-020 encima, una tarea dictada ya no puede quedar en el limbo: si el POST falla o se estanca, se avisa y se puede reintentar.
 
 ### 5. Convertir el lint en gate y unificar el contrato de errores
 **Impacto: medio · Esfuerzo: medio.** Corregir los 2 errores de `react-hooks` para que el lint bloquee en CI, y agregar el error middleware JSON que cierra F1-004 y F1-005 de una sola vez. Hoy un contrato inválido devuelve 500 y un JSON malformado devuelve HTML que el cliente no sabe leer.

@@ -30,8 +30,32 @@ const normalizar = (crudo) => {
   return conMayuscula.endsWith('.') ? conMayuscula : `${conMayuscula}.`
 }
 
+// Cada mensaje dice qué pasó y qué puede hacer la persona al respecto. Un
+// "error de reconocimiento" a secas no le sirve a nadie (F1-020).
+const MENSAJES_DE_ERROR = {
+  'not-allowed': 'El navegador bloqueó el permiso para usar el micrófono. Habilitalo desde el candado de la barra de direcciones y probá de nuevo.',
+  'service-not-allowed': 'El navegador bloqueó el permiso para el servicio de dictado. Revisá los permisos del sitio y probá de nuevo.',
+  'audio-capture': 'No se detectó ningún micrófono. Conectá uno o elegí otro dispositivo de entrada y probá de nuevo.',
+  network: 'No se pudo conectar con el servicio de dictado. Revisá tu conexión y probá de nuevo.',
+  'no-speech': 'No se escuchó nada. Acercate al micrófono y probá de nuevo.',
+  'language-not-supported': 'El navegador no soporta el idioma configurado para el dictado.',
+  nomatch: 'No se entendió lo que dijiste. Probá de nuevo, hablando un poco más despacio.',
+  'not-supported': 'Este navegador no soporta el dictado por voz. Podés escribir la tarea a mano.',
+  'start-failed': 'No se pudo iniciar el dictado. Probá de nuevo en unos segundos.'
+}
+
+const MENSAJE_GENERICO = 'Falló el dictado por voz. Probá de nuevo, o escribí la tarea a mano.'
+
+const describirError = (code) => ({
+  code,
+  message: MENSAJES_DE_ERROR[code] ?? MENSAJE_GENERICO
+})
+
 export const useSpeechRecognition = ({ onResult, lang = 'es-AR' }) => {
   const [isListening, setIsListening] = useState(false)
+  // { code, message } | null. Tipado a propósito: la pantalla decide cómo
+  // mostrarlo, pero no tiene que conocer los códigos de Web Speech.
+  const [error, setError] = useState(null)
   const recognitionRef = useRef(null)
   const voiceOperationRef = useRef(null)
   // Segmentos finales de la sesión en curso, en orden de llegada.
@@ -104,17 +128,27 @@ export const useSpeechRecognition = ({ onResult, lang = 'es-AR' }) => {
       }
     }
 
-    recognition.onerror = (error) => {
+    recognition.onerror = (event) => {
       // Lo dictado hasta el error se descarta: no hay forma de afirmar que esté
       // completo, y media frase guardada es peor que nada.
       segmentosRef.current = []
+      const abortado = event.error === 'aborted'
       completeVoiceOperation(
         voiceOperationRef.current,
-        error.error === 'aborted' ? 'aborted' : 'error'
+        abortado ? 'aborted' : 'error'
       )
       voiceOperationRef.current = null
-      console.error('Error en reconocimiento de voz:', error)
+      console.error('Error en reconocimiento de voz:', event)
+      // `aborted` lo produce el propio hook al desmontar o al reiniciar la
+      // sesión: no es una falla que le importe a quien está dictando.
+      if (!abortado) setError(describirError(event.error))
       setIsListening(false)
+    }
+
+    // El motor escuchó algo pero no pudo transcribirlo con confianza. No es un
+    // error de sesión, así que no se descarta lo ya acumulado: sólo se avisa.
+    recognition.onnomatch = () => {
+      setError(describirError('nomatch'))
     }
 
     recognition.onend = () => {
@@ -130,6 +164,7 @@ export const useSpeechRecognition = ({ onResult, lang = 'es-AR' }) => {
       // fantasma en una pantalla que el usuario ya abandonó (F3-006).
       recognition.onresult = null
       recognition.onerror = null
+      recognition.onnomatch = null
       recognition.onend = null
 
       completeVoiceOperation(voiceOperationRef.current, 'aborted')
@@ -147,8 +182,18 @@ export const useSpeechRecognition = ({ onResult, lang = 'es-AR' }) => {
     }
   }, [lang, onResult])
 
+  const clearError = useCallback(() => setError(null), [])
+
   const start = useCallback(() => {
-    if (recognitionRef.current && !isListening && isSupported) {
+    if (!isSupported) {
+      setError(describirError('not-supported'))
+      return
+    }
+
+    if (recognitionRef.current && !isListening) {
+      // Empezar de nuevo borra el aviso anterior: si el problema persiste, el
+      // reconocedor lo va a volver a reportar en esta sesión.
+      setError(null)
       completeVoiceOperation(voiceOperationRef.current, 'aborted')
       const voiceOperation = beginVoiceOperation()
       voiceOperationRef.current = voiceOperation
@@ -165,6 +210,7 @@ export const useSpeechRecognition = ({ onResult, lang = 'es-AR' }) => {
         completeVoiceOperation(voiceOperation, 'error')
         voiceOperationRef.current = null
         console.error('Error al iniciar reconocimiento:', error)
+        setError(describirError('start-failed'))
       }
     }
   }, [isListening, isSupported])
@@ -188,6 +234,8 @@ export const useSpeechRecognition = ({ onResult, lang = 'es-AR' }) => {
   return {
     isListening,
     isSupported,
+    error,
+    clearError,
     start,
     stop,
     toggle

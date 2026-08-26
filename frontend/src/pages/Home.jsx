@@ -1,8 +1,10 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
-import { Mic, Square, CheckCircle, XCircle, Trash2, Edit2 } from "lucide-react";
+import { CheckCircle, XCircle, Trash2, Edit2 } from "lucide-react";
 import { apiCall, logout } from "../utils/auth";
 import { useSpeechRecognition } from "../hooks/useSpeechRecognition";
+import { useAsistenteDeVoz } from "../hooks/useAsistenteDeVoz";
+import { PanelDeVoz } from "../components/voz/PanelDeVoz";
 import {
   completeVoiceOperation,
   recordVoicePerformanceEvent
@@ -112,16 +114,37 @@ export function Home() {
     addTask(text);
   }, [failedTask, addTask]);
 
+  // Los dos motores conviven a propósito: la diferencia entre DICTAR y
+  // CONVERSAR solo se entiende comparándolos. "Completá la de la reunión" con
+  // el dictado crea una tarea llamada así; con el asistente, pregunta cuál.
+  // Además el asistente depende de un servicio que puede no estar levantado,
+  // y con el dictado como alternativa la app sigue siendo usable igual.
+  const [motorDeVoz, setMotorDeVoz] = useState('navegador');
+
+  const dictado = useSpeechRecognition({
+    onResult: addTask,
+    lang: 'es-AR'
+  });
+
+  // El asistente ya ejecutó la operación contra el backend por su cuenta: acá
+  // solo hay que releer la lista. Volver a crear la tarea la duplicaría.
+  const alTerminarTurno = useCallback((turno) => {
+    if (turno.se_ejecuto) fetchingTasks();
+  }, []);
+
+  const asistente = useAsistenteDeVoz({
+    onTurno: alTerminarTurno,
+    hilo: 'web'
+  });
+
+  const voz = motorDeVoz === 'asistente' ? asistente : dictado;
   const {
     isListening,
     isSupported: isVoiceSupported,
     error: voiceError,
     clearError: clearVoiceError,
     toggle
-  } = useSpeechRecognition({
-    onResult: addTask,
-    lang: 'es-AR'
-  });
+  } = voz;
 
   const fetchingTasks = async () => {
     try {
@@ -265,31 +288,22 @@ export function Home() {
               <button type="submit" className="btn-add">
                 Agregar
               </button>
-              <button
-                type="button"
-                onClick={toggle}
-                disabled={!isVoiceSupported}
-                className={`btn-voice ${isListening ? 'recording' : ''}`}
-                title={
-                  !isVoiceSupported
-                    ? 'Este navegador no soporta el dictado por voz'
-                    : isListening ? 'Detener grabación' : 'Iniciar grabación'
-                }
-              >
-                {isListening ? <Square size={20} /> : <Mic size={20} />}
-              </button>
             </form>
           </div>
 
           {/* Un botón que no hace nada no explica nada: sin soporte se
               deshabilita y se dice por qué, en vez de dejar al usuario
-              apretando (F1-020). */}
-          {!isVoiceSupported && (
-            <p className="voice-unsupported-notice">
-              Este navegador no soporta el dictado por voz. Podés escribir tus
-              tareas a mano.
-            </p>
-          )}
+              apretando (F1-020). El panel mantiene ese criterio para los dos
+              motores. */}
+          <PanelDeVoz
+            motor={motorDeVoz}
+            onCambiarMotor={setMotorDeVoz}
+            escuchando={isListening}
+            procesando={Boolean(asistente.procesando && motorDeVoz === 'asistente')}
+            soportado={isVoiceSupported}
+            onToggle={toggle}
+            turno={asistente.ultimoTurno}
+          />
 
           {savingCount > 0 && (
             <p className="saving-notice" role="status">

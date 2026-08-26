@@ -1326,3 +1326,137 @@ input:focus {
   background-color: #1976a3;
 }
 
+
+/* ── Panel de voz ──────────────────────────────────────────────────────────
+   Deja elegir entre el dictado del navegador y el asistente propio, y muestra
+   qué devolvió cada uno. Los estilos son deliberadamente sobrios: lo que tiene
+   que destacar es la RESPUESTA del asistente, no el panel. */
+
+.panel-voz {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.panel-voz__motores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.5rem;
+}
+
+.panel-voz__motor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.6rem 0.8rem;
+  text-align: left;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.panel-voz__motor:hover:not(:disabled) { opacity: 0.8; }
+.panel-voz__motor.activo { opacity: 1; border-width: 2px; }
+.panel-voz__motor:disabled { cursor: not-allowed; }
+.panel-voz__motor:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.panel-voz__motor-nombre { font-weight: 600; font-size: 0.9rem; }
+.panel-voz__motor-detalle { font-size: 0.72rem; opacity: 0.75; }
+
+.panel-voz__control {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.panel-voz__estado { margin: 0; font-size: 0.82rem; opacity: 0.8; }
+
+.panel-voz__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid currentColor;
+  border-radius: 0 4px 4px 0;
+  font-size: 0.85rem;
+}
+.panel-voz__error p { margin: 0; }
+.panel-voz__error button {
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: inherit;
+  padding: 0.2rem 0.6rem;
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+
+.panel-voz__turno {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  opacity: 0.95;
+}
+
+.panel-voz__oido {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.78rem;
+  opacity: 0.7;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+
+.panel-voz__respuesta {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* La acción no se distingue solo por color: el borde izquierdo la codifica
+   también en forma, para que se lea sin depender de percibir el matiz. */
+.panel-voz__respuesta.accion-ejecutar  { border-left: 3px solid currentColor; padding-left: 0.6rem; }
+.panel-voz__respuesta.accion-confirmar { border-left: 3px dashed currentColor; padding-left: 0.6rem; }
+.panel-voz__respuesta.accion-aclarar   { border-left: 3px dotted currentColor; padding-left: 0.6rem; }
+.panel-voz__respuesta.accion-rechazar  { border-left: 3px double currentColor; padding-left: 0.6rem; }
+
+.panel-voz__opciones {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.86rem;
+  opacity: 0.85;
+}
+
+.panel-voz__metricas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid currentColor;
+  font-size: 0.74rem;
+}
+.panel-voz__metricas div { display: flex; flex-direction: column; gap: 0.1rem; }
+.panel-voz__metricas dt { opacity: 0.6; text-transform: uppercase; letter-spacing: 0.05em; }
+.panel-voz__metricas dd {
+  margin: 0;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.girando { animation: girar 1s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .girando { animation: none; }
+}

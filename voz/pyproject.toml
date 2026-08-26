@@ -1,0 +1,53 @@
+[project]
+name = "asistente-voz"
+version = "0.1.0"
+description = "Asistente de voz en español rioplatense: transcribe, comprende, resuelve referencias y contesta hablando."
+requires-python = ">=3.12"
+
+dependencies = [
+    # Transcripción local. CTranslate2, no PyTorch: arranca en segundos y corre en CPU.
+    "faster-whisper>=1.2.1",
+    # Locución local. Sin API key, voces neuronales en español.
+    "edge-tts>=7.2.8",
+    # Comprensión y diálogo.
+    "langgraph>=1.2.11",
+    "langchain-google-genai>=4.3.5",
+    "langchain-core>=1.0.0",
+    # Observabilidad: trazas por etapa, datasets versionados y evaluadores.
+    # Es la capa de DASHBOARD. La fuente de verdad de las métricas sigue siendo
+    # el cálculo local en `evaluacion/`, que corre sin red y sin API key.
+    "langsmith>=0.4.0",
+    # Transporte.
+    "fastapi>=0.141.1",
+    "uvicorn[standard]>=0.38.0",
+    "httpx>=0.28.0",
+    "python-multipart>=0.0.20",
+    # Audio y evaluación.
+    "soundfile>=0.14.0",
+    "jiwer>=4.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.4.0",
+    "pytest-asyncio>=1.2.0",
+    "pytest-cov>=7.0.0",
+    "respx>=0.22.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/asistente_voz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+# `integracion` toca red, modelos o disco. La suite rápida la excluye.
+markers = [
+    "integracion: requiere modelo local, red o API key",
+]
+addopts = "-m 'not integracion'"

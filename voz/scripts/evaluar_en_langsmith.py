@@ -1,0 +1,104 @@
+"""Sube el banco a LangSmith y corre un experimento con evaluadores propios.
+
+    export LANGSMITH_API_KEY=...        # gratis en smith.langchain.com
+    export GOOGLE_API_KEY=...           # opcional: agrega Gemini a la comparación
+
+    uv run python scripts/evaluar_en_langsmith.py
+    uv run python scripts/evaluar_en_langsmith.py --con-gemini
+
+Deja en LangSmith un experimento por motor, comparables entre sí sobre el mismo
+dataset versionado. El cálculo local sigue siendo la fuente de verdad de las
+métricas: esto agrega el dashboard, las trazas y el historial.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+for flujo in (sys.stdout, sys.stderr):
+    if hasattr(flujo, "reconfigure"):
+        flujo.reconfigure(encoding="utf-8")
+
+from asistente_voz.comprension.domain.puertos import ContextoDeComprension
+from asistente_voz.comprension.infrastructure.comprensor_por_reglas import ComprensorPorReglas
+from asistente_voz.evaluacion.infrastructure.banco import BANCO
+from asistente_voz.evaluacion.infrastructure.langsmith import (
+    EVALUADORES,
+    NOMBRE_DATASET,
+    activar_tracing,
+    sincronizar_dataset,
+)
+
+
+def envolver(comprensor):
+    """Adapta el puerto `Comprensor` a la firma que espera `evaluate`."""
+
+    def objetivo(inputs: dict) -> dict:
+        comando = asyncio.run(
+            comprensor.comprender(inputs["frase"], ContextoDeComprension())
+        )
+        return {
+            "intencion": comando.intencion.value,
+            "contenido": comando.entidades.referencia or comando.entidades.titulo,
+            "vencimiento": comando.entidades.vencimiento.texto,
+            "confianza": comando.confianza.valor,
+        }
+
+    return objetivo
+
+
+def principal() -> int:
+    analizador = argparse.ArgumentParser(description="Experimento en LangSmith")
+    analizador.add_argument("--con-gemini", action="store_true")
+    argumentos = analizador.parse_args()
+
+    if problema := activar_tracing():
+        print(f"⚠  {problema}")
+        return 1
+
+    from langsmith import evaluate
+
+    print(f"Sincronizando el dataset «{NOMBRE_DATASET}» con {len(BANCO)} casos…")
+    dataset, nuevos = sincronizar_dataset(BANCO)
+    print(f"  dataset id: {dataset.id}")
+    print(f"  casos nuevos: {nuevos}")
+
+    motores = [("reglas", ComprensorPorReglas())]
+
+    if argumentos.con_gemini:
+        if not os.environ.get("GOOGLE_API_KEY"):
+            print("\n⚠  Falta GOOGLE_API_KEY: se corre solo el baseline.")
+        else:
+            from asistente_voz.comprension.infrastructure.gemini_comprensor import GeminiComprensor
+
+            motores.append(("gemini", GeminiComprensor()))
+
+    for nombre, comprensor in motores:
+        print(f"\n▸ Experimento: {nombre}")
+        resultados = evaluate(
+            envolver(comprensor),
+            data=NOMBRE_DATASET,
+            evaluators=list(EVALUADORES),
+            experiment_prefix=f"comprension-{nombre}",
+            metadata={"motor": comprensor.nombre},
+            # Las reglas no tocan la red; Gemini sí y tiene límite de rate en el
+            # tier gratuito. Cuatro en paralelo es un punto medio razonable.
+            max_concurrency=4,
+        )
+        print(f"  {resultados}")
+
+    print(
+        "\nListo. Abrí https://smith.langchain.com para comparar los experimentos."
+        "\nRecordá: los números de acá salen del MISMO criterio que el banco local."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(principal())

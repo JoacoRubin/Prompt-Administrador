@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
 
 from asistente_voz.comprension.domain.puertos import Comprensor
 from asistente_voz.comprension.infrastructure.comprensor_por_reglas import ComprensorPorReglas
@@ -39,7 +42,11 @@ class Configuracion:
     # que no llega a tiempo real —0,34×— y por eso queda descartado para voz.
     # La tabla completa está en el README.
     modelo_whisper: str = "base"
-    modelo_gemini: str = "gemini-2.5-flash"
+    # `gemini-2.5-flash` da 404 para cuentas nuevas; `gemini-3.6-flash` funciona
+    # pero su tier gratuito son 20 llamadas POR DÍA, insuficiente para correr un
+    # banco de 40 casos una sola vez. Verificado a mano contra la API real, no
+    # copiado de documentación. Ver el docstring de `gemini_comprensor.py`.
+    modelo_gemini: str = "gemini-flash-lite-latest"
     voz: str = "es-AR-TomasNeural"
     checkpoints_sqlite: str = "checkpoints.sqlite"
     langsmith_activo: bool = False
@@ -52,7 +59,18 @@ class Configuracion:
         Repetirlos acá como segundo argumento de `os.environ.get` crearía dos
         fuentes de verdad, y cambiar una sin la otra deja un default fantasma
         que solo aparece según por dónde se construya la configuración.
+
+        `.env` se busca junto a `pyproject.toml` y no en el directorio desde
+        donde se corre el proceso: sin `Path(__file__)`, lanzar un script desde
+        otra carpeta (o desde `scripts/`, que hace `sys.path.insert` en vez de
+        `cd`) hace que `python-dotenv` mire el `.env` equivocado o ninguno, y la
+        key queda sin cargar sin ningún error que lo avise.
+        `override=False`: una variable YA exportada en el shell (CI, systemd)
+        no se pisa con lo que diga el archivo.
         """
+        raiz_del_proyecto = Path(__file__).resolve().parents[3]
+        load_dotenv(raiz_del_proyecto / ".env", override=False)
+
         por_defecto = cls()
 
         def leer(variable: str, actual: str) -> str:

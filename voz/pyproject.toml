@@ -22,6 +22,11 @@ dependencies = [
     "uvicorn[standard]>=0.38.0",
     "httpx>=0.28.0",
     "python-multipart>=0.0.20",
+    # Carga GOOGLE_API_KEY y LANGSMITH_API_KEY desde .env. Antes venía solo
+    # arrastrada por LangChain como transitiva y nadie la llamaba: el .env
+    # existía, pero nunca se volcaba a os.environ. Ahora es explícita porque
+    # el composition root la usa directo, no por accidente de otra librería.
+    "python-dotenv>=1.2.3",
     # Audio y evaluación.
     "soundfile>=0.14.0",
     "jiwer>=4.0.0",

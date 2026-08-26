@@ -17,10 +17,34 @@ Tres decisiones que conviene poder defender:
 Se eligió Gemini porque tiene tier gratuito real, lo que permite que cualquiera
 corra el banco de pruebas sin poner una tarjeta. El puerto `Comprensor` deja
 cambiarlo por Claude o GPT tocando una línea del composition root.
+
+TRES COSAS DESCUBIERTAS AL PRENDER LA KEY POR PRIMERA VEZ, no al leer la
+documentación de Google:
+
+1. `gemini-2.5-flash` da 404 para cuentas nuevas. El error de la API dice
+   textual: "no longer available to new users, use gemini-3.6-flash". El
+   nombre del modelo no es una elección estable; hay que poder cambiarlo sin
+   tocar más que esta línea, que es justamente lo que el puerto permite.
+
+2. `gemini-3.6-flash` tiene cuota gratuita de 20 llamadas POR DÍA, no por
+   minuto. El banco de 40 casos la agota a la mitad. El error que devuelve
+   (429 RESOURCE_EXHAUSTED) quedaba tragado por el `except Exception` de acá
+   abajo, y sin loguearlo un resultado de "15% de acierto" se leía como que
+   Gemini entiende mal el español rioplatense. Era la cuota, no el modelo.
+
+3. Por eso el default es `gemini-flash-lite-latest` y no el modelo "de punta":
+   tiene cuota diaria bastante mayor en el tier gratuito, y el objetivo
+   original de elegir Gemini era justamente que cualquiera corra el banco
+   entero sin poner una tarjeta ni preocuparse por el límite.
+
+`gemini-3.6-flash` además IGNORA `temperature` —muestreo fijo propio, avisa por
+warning—, así que tampoco se pierde determinismo cambiando de modelo: ya no lo
+había. Se sigue mandando el parámetro por si algún proveedor futuro lo respeta.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -89,10 +113,13 @@ class _ComandoPropuesto(BaseModel):
     confianza: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+_registro = logging.getLogger(__name__)
+
+
 class GeminiComprensor:
     """Adaptador sobre `langchain-google-genai`."""
 
-    def __init__(self, modelo: str = "gemini-2.5-flash", api_key: str | None = None) -> None:
+    def __init__(self, modelo: str = "gemini-flash-lite-latest", api_key: str | None = None) -> None:
         from langchain_google_genai import ChatGoogleGenerativeAI
 
         parametros = {"model": modelo, "temperature": 0}
@@ -118,11 +145,21 @@ class GeminiComprensor:
             propuesta = await self._cliente.ainvoke(
                 [("system", instrucciones), ("human", texto)]
             )
-        except Exception:
+        except Exception as error:
             # Un proveedor caído no puede tumbar al asistente. Degrada a
             # `DESCONOCIDA`, que la política ya sabe manejar: repregunta.
             # Es el mismo criterio que el proyecto original aplicó al navegador
             # sin soporte de voz — degradar explícito, nunca romper.
+            #
+            # PERO degradar en silencio total es un error propio, y costó caro:
+            # la primera corrida real contra Gemini dio "15% de acierto" y
+            # parecía un problema del modelo. Era un 404 de modelo retirado
+            # (`gemini-2.5-flash`), tragado acá, en las 40 llamadas del banco.
+            # El log no cambia el comportamiento de cara al usuario —sigue
+            # degradando— pero deja ver la diferencia entre "el modelo se
+            # equivocó" y "la integración está rota" sin tener que adivinar.
+            _registro.warning("GeminiComprensor: falló la llamada, degrado a DESCONOCIDA (%s: %s)",
+                              type(error).__name__, error)
             return self._desconocido(texto)
 
         if propuesta is None:

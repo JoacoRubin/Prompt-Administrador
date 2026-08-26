@@ -23,6 +23,13 @@ for flujo in (sys.stdout, sys.stderr):
     if hasattr(flujo, "reconfigure"):
         flujo.reconfigure(encoding="utf-8")
 
+# Los scripts corren fuera de la API, así que nadie más llamó a `load_dotenv`
+# todavía. Sin esto, un `.env` con la key puesta no la vuelca a `os.environ` y
+# el chequeo de más abajo dice "falta la key" aunque el archivo esté bien.
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
+
 from asistente_voz.comprension.infrastructure.comprensor_por_reglas import ComprensorPorReglas
 from asistente_voz.evaluacion.application.evaluar_comprension import (
     EvaluarComprension,

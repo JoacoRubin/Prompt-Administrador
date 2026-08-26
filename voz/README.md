@@ -143,12 +143,13 @@ La distinción importa: "escrito y testeado" no es lo mismo que "lo vi funcionar
 | API sobre el backend Node | ✅ **22 tests de integración**, sin dobles |
 | Endpoint de audio | ✅ MP3 real → Whisper → Mongo |
 | Frontend | ✅ 195 tests, los dos motores seleccionables |
-| **Comprensor con Gemini** | ⚠️ escrito y con la degradación testeada, pero **`comprender()` nunca se ejecutó**: falta `GOOGLE_API_KEY` |
-| **Integración con LangSmith** | ⚠️ módulo y evaluadores escritos, **nunca subió un dataset**: falta `LANGSMITH_API_KEY` |
+| **Comprensor con Gemini** | ✅ 40 llamadas reales contra `gemini-flash-lite-latest`, comparado contra el baseline |
+| **Integración con LangSmith** | ⚠️ módulo y evaluadores escritos, **nunca subió un dataset**: la key en `.env` era el placeholder de un ejemplo, no una key real |
 | Streaming y barge-in | ❌ no implementado (V-004) |
 
-Las dos filas de ⚠️ dependen de una API key que no se sacó. El código está y los
-caminos de degradación se verifican, pero **nadie llamó a esos proveedores todavía**.
+La fila de LangSmith depende de una key que todavía no está puesta de verdad.
+El módulo y los evaluadores están escritos y listos para correr apenas se
+reemplace el placeholder.
 
 ---
 
@@ -175,33 +176,97 @@ uv run python scripts/probar_integracion.py
 
 ### Variables de entorno
 
+Se cargan desde un archivo `.env` en la raíz de `voz/` (junto a `pyproject.toml`),
+vía `python-dotenv`. Una variable ya exportada en el shell no se pisa con lo que
+diga el archivo.
+
 | Variable | Para qué | Sin ella |
 |---|---|---|
 | `GOOGLE_API_KEY` | Gemini ([gratis](https://aistudio.google.com/apikey)) | Degrada al comprensor por reglas y lo dice en `/salud` |
 | `BACKEND_URL` | Backend Node | `http://localhost:1111` |
 | `MODELO_WHISPER` | `tiny`/`base`/`small`/`medium` | `base` (ver tabla de modelos) |
 | `LANGSMITH_TRACING` | Poner en `true` para trazar | Sin trazas |
-| `LANGSMITH_API_KEY` | LangSmith ([gratis](https://smith.langchain.com)) | Sin trazas |
+| `LANGSMITH_API_KEY` | LangSmith ([gratis](https://smith.langchain.com), Settings → API Keys, empieza con `lsv2_`) | Sin trazas |
 
 **Nada explota por falta de una key.** Sin `GOOGLE_API_KEY` el asistente
 funciona con reglas, entiende menos fraseos, y publica la degradación en
 `/salud` — porque "anda peor de lo normal" tiene que ser un dato consultable,
 no algo que alguien descubre leyendo stdout.
 
+#### Lo que se descubrió al prender la key por primera vez, no leyendo documentación
+
+**El `.env` no se cargaba solo.** `python-dotenv` estaba instalado como
+dependencia transitiva de LangChain, pero nada llamaba a `load_dotenv()`. El
+archivo podía tener la key perfecta y el proceso seguía sin verla. Se agregó
+como dependencia explícita y se carga en `Configuracion.desde_entorno()` y en
+cada script que necesita una key por su cuenta.
+
+**`gemini-2.5-flash` está retirado para cuentas nuevas.** Da 404, y el propio
+mensaje de error de Google recomienda `gemini-3.6-flash`. El default del
+composition root refleja lo que responde la API hoy, verificado a mano, no lo
+que dice un tutorial.
+
+**`gemini-3.6-flash` tiene 20 llamadas gratis POR DÍA — no por minuto.** Un
+banco de 40 casos la agota a mitad de camino. El default terminó en
+`gemini-flash-lite-latest`, con cuota de 15 llamadas **por minuto** (bastante
+más uso real) y con retry automático de LangChain ante un 429 pasajero.
+
+**Un `except Exception` sin loguear casi arruina la medición.** El comprensor
+de Gemini degrada a `DESCONOCIDA` ante cualquier falla del proveedor, que es el
+comportamiento correcto — pero lo hacía en silencio total. La primera corrida
+real dio "15% de acierto" y parecía que Gemini entendía mal el español
+rioplatense. Era un 404 de modelo retirado, tragado en las 40 llamadas del
+banco. Se agregó un `logging.warning` con el tipo y el mensaje del error: la
+degradación de cara al usuario no cambia, pero ahora se puede distinguir "el
+modelo se equivocó" de "la integración está rota" sin adivinar.
+
+`gemini-3.6-flash` además ignora `temperature` —muestreo fijo propio, avisa por
+warning—, así que cambiar de modelo no le restó determinismo a nada: ya no lo
+había.
+
 ---
 
 ## Evaluación
 
-### Comprensión — 40 casos con ground truth
+### Comprensión — 40 casos con ground truth, reglas contra Gemini real
 
-Baseline determinista por reglas, sin red y sin costo:
+Corrida limpia, sin nada más ejecutando en paralelo, con
+`gemini-flash-lite-latest` funcionando de verdad (ver la sección de arriba
+sobre lo que costó llegar a esta llamada):
 
 ```
-Acierto de intención : 97.5%  (39/40)
-Acierto de contenido : 100.0% (39/39)
-Acierto de fecha     : 100.0% (39/39)
-Latencia mediana     : 0.1 ms
+                     reglas      gemini:gemini-flash-lite-latest
+Intención            97.5%       95.0%   (38/40)
+Contenido            100.0%      92.1%   (35/38)
+Fecha                100.0%      100.0%  (38/38)
+Latencia mediana     0.0 ms      1358.7 ms
+Latencia p95         0.1 ms      87383.5 ms
 ```
+
+**El baseline por reglas le gana a Gemini en este banco, y hay que decirlo
+así de directo.** No es spin ni casualidad de un mal día del modelo:
+
+- Gemini falló en `"Mostrame mis tareas"` (voseo trivial) y en `"Anotá"` solo
+  (verbo sin contenido), dos casos que las reglas resuelven sin pestañear.
+- En **contenido** —qué texto extrajo, no qué intención detectó— Gemini erró
+  3 de 38: incluyó palabras de más (`"la tarea del auto"` en vez de
+  `"del auto"`) o de menos (`"comprar leche"` en vez de `"la de comprar
+  leche"`). Las reglas, deterministas, no varían en esto.
+- Una de las 40 llamadas devolvió un `OutputParserException`: la salida no
+  encajó con el esquema estructurado ni una sola vez en 40 intentos, pero pasó.
+- **El p95 de 87 segundos** es el dato más serio. Viene del backoff automático
+  de LangChain ante el límite de 15 llamadas por minuto del tier gratuito: en
+  el peor caso, una respuesta puede demorar más de un minuto. Para un
+  asistente de voz interactivo, eso es tan inusable como el 0,34× de
+  `whisper-small` documentado más abajo.
+
+Ninguna de estas fallas invalida la arquitectura: al contrario, la confirma. El
+baseline por reglas existe justo para esto — sin él, no habría con qué comparar
+y "usé Gemini" hubiera quedado como un acto de fe en vez de una medición.
+
+Antes de este resultado, otras dos cosas fallaron y quedaron documentadas
+arriba: `gemini-2.5-flash` estaba retirado (404) y `gemini-3.6-flash` se agotó
+a los 20 pedidos diarios a mitad del banco.
 
 **Ese 97,5% hay que leerlo con desconfianza, y el motivo está documentado en el
 propio banco:** lo escribió la misma persona que escribió las reglas. Mide los

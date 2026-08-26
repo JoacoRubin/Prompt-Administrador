@@ -21,6 +21,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+# Sin esto, un .env con las keys puestas no las vuelca a os.environ y el
+# chequeo de más abajo dice "falta la key" aunque el archivo esté bien.
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
+
 for flujo in (sys.stdout, sys.stderr):
     if hasattr(flujo, "reconfigure"):
         flujo.reconfigure(encoding="utf-8")

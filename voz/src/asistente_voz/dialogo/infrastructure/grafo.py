@@ -25,6 +25,8 @@ este archivo entero y el asistente sigue funcionando.
 
 from __future__ import annotations
 
+import time
+from contextlib import contextmanager
 from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -55,6 +57,26 @@ def _ultimo(_anterior: Any, nuevo: Any) -> Any:
     return nuevo
 
 
+def _fusionar_latencias(anterior: dict | None, nuevo: dict | None) -> dict:
+    """Reductor: cada nodo aporta SU medición y ninguna pisa a la anterior.
+
+    Con `_ultimo` el último nodo en escribir borraría el desglose de los
+    previos, que es justamente lo que se quiere conservar: un total de dos
+    segundos no dice si hay que optimizar el reconocimiento, el modelo o la
+    síntesis. El desglose sí.
+    """
+    return {**(anterior or {}), **(nuevo or {})}
+
+
+@contextmanager
+def _cronometrar(etapa: str, destino: dict[str, float]):
+    arranque = time.perf_counter()
+    try:
+        yield
+    finally:
+        destino[etapa] = (time.perf_counter() - arranque) * 1000
+
+
 class EstadoDelGrafo(TypedDict, total=False):
     """Lo que viaja entre nodos.
 
@@ -71,6 +93,11 @@ class EstadoDelGrafo(TypedDict, total=False):
     decision: Annotated[Decision | None, _ultimo]
     mensaje: Annotated[str, _ultimo]
     audio_respuesta: Annotated[bytes | None, _ultimo]
+    # El backend de tareas no contestó. Corta el turno sin propagar la excepción.
+    backend_caido: Annotated[bool, _ultimo]
+    # Milisegundos por etapa. Cada nodo aporta la suya; el reductor las fusiona
+    # en vez de pisarlas.
+    latencias: Annotated[dict, _fusionar_latencias]
     # Cómo contestó el usuario a lo que había quedado pendiente. Es un campo
     # explícito y no una deducción a partir de `mensaje` o `decision`: con
     # checkpointing esos campos traen valores del turno ANTERIOR, y rutear
@@ -106,6 +133,7 @@ def construir_grafo(
             "comando": None,
             "audio_respuesta": None,
             "respuesta_pendiente": "",
+            "backend_caido": False,
         }
 
     async def transcribir(estado: EstadoDelGrafo) -> dict[str, Any]:
@@ -114,8 +142,11 @@ def construir_grafo(
         if audio is None:
             # Entrada por texto: es el camino por el que entraría WhatsApp.
             return {**limpio, "texto": estado.get("texto", "")}
-        transcripcion = await transcriptor.transcribir(audio)
-        return {**limpio, "texto": transcripcion.texto}
+
+        medicion: dict[str, float] = {}
+        with _cronometrar("transcripcion_ms", medicion):
+            transcripcion = await transcriptor.transcribir(audio)
+        return {**limpio, "texto": transcripcion.texto, "latencias": medicion}
 
     async def resolver_pendiente(estado: EstadoDelGrafo) -> dict[str, Any]:
         """Un sí o un no cierran lo que quedó abierto en el turno anterior."""
@@ -149,28 +180,52 @@ def construir_grafo(
         return {"respuesta_pendiente": "otra", "conversacion": conversacion.sin_pendiente()}
 
     async def cargar_tareas(estado: EstadoDelGrafo) -> dict[str, Any]:
-        return {"tareas": await repositorio.listar()}
+        """Las tareas se piden antes de comprender: el comprensor las necesita
+        para distinguir un título nuevo de una referencia a algo que existe.
+
+        Si el backend no contesta, el turno termina HABLANDO en vez de propagar
+        la excepción: un asistente de voz que falla tiene que fallar hablando.
+        """
+        medicion: dict[str, float] = {}
+        try:
+            with _cronometrar("carga_ms", medicion):
+                tareas = await repositorio.listar()
+        except Exception:
+            return {
+                "tareas": [],
+                "mensaje": "No pude consultar tus tareas ahora mismo. Probá de nuevo en un momento.",
+                "backend_caido": True,
+                "latencias": medicion,
+            }
+        return {"tareas": tareas, "latencias": medicion}
 
     async def comprender(estado: EstadoDelGrafo) -> dict[str, Any]:
-        comando = await comprensor.comprender(
-            estado["texto"],
-            ContextoDeComprension(
-                tareas_actuales=tuple(t.texto for t in estado["tareas"]),
-                turnos_previos=estado["conversacion"].para_el_modelo(),
-            ),
-        )
-        return {"comando": comando}
+        medicion: dict[str, float] = {}
+        with _cronometrar("comprension_ms", medicion):
+            comando = await comprensor.comprender(
+                estado["texto"],
+                ContextoDeComprension(
+                    tareas_actuales=tuple(t.texto for t in estado["tareas"]),
+                    turnos_previos=estado["conversacion"].para_el_modelo(),
+                ),
+            )
+        return {"comando": comando, "latencias": medicion}
 
     def decidir(estado: EstadoDelGrafo) -> dict[str, Any]:
         """El único nodo que decide, y no usa LLM. Ver `domain/politica.py`."""
-        decision = politica.decidir(estado["comando"], estado["tareas"])
-        return {"decision": decision, "mensaje": decision.mensaje}
+        medicion: dict[str, float] = {}
+        with _cronometrar("decision_ms", medicion):
+            decision = politica.decidir(estado["comando"], estado["tareas"])
+        return {"decision": decision, "mensaje": decision.mensaje, "latencias": medicion}
 
     async def ejecutar(estado: EstadoDelGrafo) -> dict[str, Any]:
-        resultado = await ejecutor.ejecutar(estado["decision"])
+        medicion: dict[str, float] = {}
+        with _cronometrar("ejecucion_ms", medicion):
+            resultado = await ejecutor.ejecutar(estado["decision"])
         return {
             "mensaje": resultado.mensaje,
             "conversacion": estado["conversacion"].sin_pendiente(),
+            "latencias": medicion,
         }
 
     def registrar_pendiente(estado: EstadoDelGrafo) -> dict[str, Any]:
@@ -184,10 +239,25 @@ def construir_grafo(
         if locutor is None or not mensaje:
             return {"conversacion": conversacion}
 
-        locucion = await locutor.sintetizar(mensaje)
-        return {"audio_respuesta": locucion.audio, "conversacion": conversacion}
+        medicion: dict[str, float] = {}
+        with _cronometrar("locucion_ms", medicion):
+            locucion = await locutor.sintetizar(mensaje)
+        return {
+            "audio_respuesta": locucion.audio,
+            "conversacion": conversacion,
+            "latencias": medicion,
+        }
 
     # ── Ruteo ───────────────────────────────────────────────────────────────
+
+    def _hay_tareas_para_trabajar(estado: EstadoDelGrafo) -> str:
+        """Con el backend caído no hay nada que comprender ni que decidir.
+
+        Va derecho a locutar el mensaje de disculpa que dejó `cargar_tareas`.
+        Seguir a `comprender` con la lista vacía haría que el asistente conteste
+        "no tenés tareas pendientes", que es MENTIRA: no sabemos si tiene.
+        """
+        return "locutar" if estado.get("backend_caido") else "comprender"
 
     def hay_algo_pendiente(estado: EstadoDelGrafo) -> str:
         return "resolver_pendiente" if estado["conversacion"].esperando_confirmacion else "cargar_tareas"
@@ -224,7 +294,8 @@ def construir_grafo(
                                 ["resolver_pendiente", "cargar_tareas"])
     grafo.add_conditional_edges("resolver_pendiente", despues_de_resolver,
                                 ["ejecutar", "locutar", "cargar_tareas"])
-    grafo.add_edge("cargar_tareas", "comprender")
+    grafo.add_conditional_edges("cargar_tareas", _hay_tareas_para_trabajar,
+                                ["comprender", "locutar"])
     grafo.add_edge("comprender", "decidir")
     grafo.add_conditional_edges("decidir", despues_de_decidir,
                                 ["ejecutar", "registrar_pendiente", "locutar"])

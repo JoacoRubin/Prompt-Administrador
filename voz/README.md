@@ -56,8 +56,9 @@ Los tiempos, medidos y sin redondear a favor:
 |---|---|---|---|
 | Dominio y casos de uso | 190 | **1,2 s** | nada — ni red, ni disco, ni framework |
 | Grafo de LangGraph | 10 | 5,2 s | importar LangGraph domina el tiempo |
-| API con backend simulado | 19 | ~30 s | `TestClient` y `respx` |
-| **Total** | **219** | **~38 s** | |
+| API con backend simulado | 20 | ~30 s | `TestClient` y `respx` |
+| **Rápida (por defecto)** | **220** | **~38 s** | |
+| Integración (`-m integracion`) | 22 | ~45 s | Express, Mongo, JWT, Whisper y audio **reales** |
 
 La primera fila es la que importa para el argumento: las reglas que deciden si
 algo se ejecuta, se confirma o se aclara se verifican enteras en poco más de un
@@ -128,6 +129,29 @@ latencia. Conviene no confundirlos.
 
 ---
 
+## Qué está verificado corriendo, y qué no
+
+La distinción importa: "escrito y testeado" no es lo mismo que "lo vi funcionar".
+
+| Pieza | Estado |
+|---|---|
+| STT con Whisper local | ✅ 100 transcripciones reales, WER medido |
+| TTS con edge-tts | ✅ MP3 real ([muestra](docs/muestra-voz-es-AR.mp3)) |
+| Comprensor por reglas | ✅ 40 casos del banco |
+| Emparejador, política, memoria | ✅ 190 tests + demo |
+| Grafo y checkpointer | ✅ persiste entre invocaciones, aísla hilos |
+| API sobre el backend Node | ✅ **22 tests de integración**, sin dobles |
+| Endpoint de audio | ✅ MP3 real → Whisper → Mongo |
+| Frontend | ✅ 195 tests, los dos motores seleccionables |
+| **Comprensor con Gemini** | ⚠️ escrito y con la degradación testeada, pero **`comprender()` nunca se ejecutó**: falta `GOOGLE_API_KEY` |
+| **Integración con LangSmith** | ⚠️ módulo y evaluadores escritos, **nunca subió un dataset**: falta `LANGSMITH_API_KEY` |
+| Streaming y barge-in | ❌ no implementado (V-004) |
+
+Las dos filas de ⚠️ dependen de una API key que no se sacó. El código está y los
+caminos de degradación se verifican, pero **nadie llamó a esos proveedores todavía**.
+
+---
+
 ## Correr
 
 ```bash
@@ -143,6 +167,10 @@ uv run python scripts/evaluar_end_to_end.py          # éxito de TAREA, no solo 
 uv run python scripts/comparar_prompts.py           # A/B/C del initial_prompt
 uv run python scripts/demo.py                       # conversar desde la terminal
 uv run uvicorn asistente_voz.plataforma.api:app --port 8000
+
+# Integración contra el backend Node REAL (Express + Mongo + JWT, sin dobles).
+# Levanta el backend, corre la suite y apaga todo.
+uv run python scripts/probar_integracion.py
 ```
 
 ### Variables de entorno
@@ -220,18 +248,27 @@ tokens exactos. Ver `PROMPT_RIOPLATENSE` en
 
 Mismo modelo, mismo banco de 40 casos, misma cadena de síntesis:
 
-| `initial_prompt` | WER (40 casos) | WER (mismos 20) | Frases perfectas (20) |
-|---|---|---|---|
-| Descripción del dialecto | 0,1699 | 0,2260 | 8/20 |
-| Ejemplos concretos de voseo | **0,0963** | **0,1135** | **16/20** |
+`scripts/comparar_prompts.py` corre tres condiciones sobre el **mismo audio**,
+sintetizado una sola vez para que la diferencia no pueda venir del audio:
 
-**Entre 43 % y 50 % menos WER**, y las frases perfectas se **duplicaron**, solo por
-cambiar qué se le pone de contexto al decoder. Caso concreto: «Reabrí la de la
-reunión» pasó de 0,40 a 0,00.
+| Condición | `initial_prompt` | WER | Perfectas | Δ vs A |
+|---|---|---|---|---|
+| **A** | ninguno | 0,2168 | 4/12 | — |
+| **B** | «comandos en español rioplatense» | 0,2168 | 4/12 | **±0,0000** |
+| **C** | «Anotá comprar leche. Agregá llamar al dentista…» | **0,0779** | **8/12** | **−64 %** |
 
-`scripts/comparar_prompts.py` corre las tres condiciones —sin prompt, con
-descripción, con ejemplos— sobre el **mismo audio sintetizado una sola vez**, para
-que la diferencia no pueda venir del audio.
+**La condición B da EXACTAMENTE lo mismo que no poner nada.** Cero diferencia
+hasta el cuarto decimal, mismas frases perfectas. Describirle el dialecto al
+decoder no hace absolutamente nada.
+
+Esa fila es el grupo de control, y es lo que convierte esto en un experimento en
+vez de una corazonada: separa «el prompt ayuda» de «los EJEMPLOS ayudan». Sin
+ella, C podría atribuirse a haber mencionado el dialecto. Con ella queda claro
+que **lo único que mueve el decoder son los tokens**.
+
+Sobre el banco completo de 40 casos con `small`, el mismo cambio llevó el WER de
+0,1699 a 0,0963 (−43 %) y las frases perfectas de 8/20 a 16/20. Caso concreto:
+«Reabrí la de la reunión» pasó de 0,40 a 0,00.
 
 #### Qué tamaño de modelo — medido, no supuesto
 
@@ -321,11 +358,31 @@ termine cada etapa. Para producción con volumen hace falta STT por streaming
 para que el usuario pueda interrumpir. Los puertos ya están: es cambiar
 adaptadores en el composition root.
 
-**V-005 — Las conversaciones de la API viven en memoria del proceso.**
-`plataforma/api.py` guarda los hilos en un diccionario. Con más de una instancia,
-un pedido que caiga en otro proceso no encuentra su contexto. El
-[grafo de LangGraph](src/asistente_voz/dialogo/infrastructure/grafo.py) ya
-resuelve esto con checkpointer sobre SQLite; falta cablearlo en la API.
+**V-005 — CERRADO.** Las conversaciones de la API vivían en un diccionario del
+proceso. Ahora la API corre sobre el
+[grafo de LangGraph](src/asistente_voz/dialogo/infrastructure/grafo.py) con
+`AsyncSqliteSaver`: el estado se persiste por `thread_id`, así que el "sí" del
+usuario encuentra su pregunta aunque el proceso se haya reiniciado. SQLite
+alcanza para una instancia con varios workers sobre el mismo disco; para varias
+máquinas se cambia por `AsyncPostgresSaver`, que cumple la misma interfaz.
+
+**V-006 — El arranque de E2E no levanta el límite de invitados.**
+`backend/scripts/start-e2e-server.mjs` sube `AUTH_RATE_LIMIT_MAX` y
+`TASK_WRITE_RATE_LIMIT_MAX` a 100000 pero se olvida de `GUEST_RATE_LIMIT_MAX`,
+que por defecto son 10 por hora. No rompe la suite Playwright del repo porque
+esa usa registro y login; sí rompe cualquier suite que ejercite el flujo de
+INVITADO, que es el "probá sin registrarte" de la app. Se descubrió al correr la
+suite de integración, que se autobloqueó en el caso 10.
+`scripts/probar_integracion.py` levanta el tercer límite; el script del backend
+sigue sin tocarse porque el arreglo es de ese repo, no de este servicio.
+
+**V-007 — Hay dos orquestadores del mismo turno.**
+`dialogo/application/atender_turno.py` y `dialogo/infrastructure/grafo.py` hacen
+lo mismo por caminos distintos. Hay tests que fijan su equivalencia, pero es
+duplicación real: la API usa el grafo, el demo usa el caso de uso. Converge
+moviendo la instrumentación de latencia al grafo y borrando el caso de uso, o
+dejando el caso de uso como el único cuerpo y el grafo como un envoltorio de un
+solo nodo — lo segundo pierde el trazado por etapa, que es la razón de tener grafo.
 
 ---
 

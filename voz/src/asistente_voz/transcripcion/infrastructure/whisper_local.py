@@ -39,10 +39,19 @@ from asistente_voz.transcripcion.domain.transcripcion import Audio, Transcripcio
 # nada al decoder; «Anotá comprar leche» sí).
 #
 # El delta medido de este prompt está en el README.
+# Las confirmaciones sueltas van INCLUIDAS, y no es un detalle: una palabra
+# sola no le da contexto al decoder para apoyarse, así que es donde más se
+# equivoca. Medido con whisper-tiny:
+#
+#     «Dale»  →  «Dali»   ← el pintor. La confirmación se pierde.
+#
+# Y es justo el turno más caro del sistema: el "dale" es lo que aprueba un
+# borrado. Un error ahí no molesta, rompe.
 PROMPT_RIOPLATENSE = (
     "Anotá comprar leche. Agregá llamar al dentista. Completá la de la reunión. "
     "Borrá la del informe. Reabrí la del alquiler. Mostrame mis tareas. "
-    "Sumá revisar el presupuesto. Recordame pagar el alquiler mañana."
+    "Sumá revisar el presupuesto. Recordame pagar el alquiler mañana. "
+    "Dale. Sí. No. Confirmo. Cancelá."
 )
 
 

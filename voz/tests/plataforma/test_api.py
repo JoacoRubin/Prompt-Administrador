@@ -11,7 +11,7 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 
-from asistente_voz.plataforma.api import _CONVERSACIONES, crear_api
+from asistente_voz.plataforma.api import crear_api
 from asistente_voz.plataforma.composicion import Configuracion
 
 BACKEND = "http://backend-falso:1111"
@@ -25,14 +25,20 @@ TAREAS_DEL_BACKEND = [
 
 
 @pytest.fixture
-def cliente():
-    _CONVERSACIONES.clear()
+def cliente(tmp_path):
     # Sin GOOGLE_API_KEY: la composición degrada al comprensor por reglas,
     # que es justo lo que hace falta para un test sin red ni API key.
-    api = crear_api(Configuracion(backend_url=BACKEND, google_api_key=None))
+    # Cada test recibe su propio archivo de checkpoints: compartirlo haría que
+    # el hilo "ana" de un test encuentre lo que dejó pendiente el anterior.
+    api = crear_api(
+        Configuracion(
+            backend_url=BACKEND,
+            google_api_key=None,
+            checkpoints_sqlite=str(tmp_path / "checkpoints.sqlite"),
+        )
+    )
     with TestClient(api) as cliente:
         yield cliente
-    _CONVERSACIONES.clear()
 
 
 @pytest.fixture
@@ -60,6 +66,10 @@ class TestSalud:
         assert cuerpo["estado"] == "ok"
         assert cuerpo["comprensor"] == "reglas"
         assert "whisper" in cuerpo["transcriptor"]
+
+    def test_reporta_donde_persiste_las_conversaciones(self, cliente):
+        # V-005: el estado ya no vive en un diccionario del proceso.
+        assert cliente.get("/salud").json()["persistencia"].startswith("sqlite:")
 
     def test_expone_la_degradacion_activa_en_vez_de_esconderla(self, cliente):
         cuerpo = cliente.get("/salud").json()

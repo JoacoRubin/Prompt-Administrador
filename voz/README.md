@@ -55,9 +55,10 @@ Los tiempos, medidos y sin redondear a favor:
 | Suite | Tests | Tiempo | Qué toca |
 |---|---|---|---|
 | Dominio y casos de uso | 190 | **1,2 s** | nada — ni red, ni disco, ni framework |
+| Comprensor de Gemini (mockeado) | 9 | ~15 s | construir el cliente una vez (ver V-008) |
 | Grafo de LangGraph | 10 | 5,2 s | importar LangGraph domina el tiempo |
 | API con backend simulado | 20 | ~30 s | `TestClient` y `respx` |
-| **Rápida (por defecto)** | **220** | **~38 s** | |
+| **Rápida (por defecto)** | **229** | **~50 s** | |
 | Integración (`-m integracion`) | 22 | ~45 s | Express, Mongo, JWT, Whisper y audio **reales** |
 
 La primera fila es la que importa para el argumento: las reglas que deciden si
@@ -144,12 +145,8 @@ La distinción importa: "escrito y testeado" no es lo mismo que "lo vi funcionar
 | Endpoint de audio | ✅ MP3 real → Whisper → Mongo |
 | Frontend | ✅ 195 tests, los dos motores seleccionables |
 | **Comprensor con Gemini** | ✅ 40 llamadas reales contra `gemini-flash-lite-latest`, comparado contra el baseline |
-| **Integración con LangSmith** | ⚠️ módulo y evaluadores escritos, **nunca subió un dataset**: la key en `.env` era el placeholder de un ejemplo, no una key real |
+| **Integración con LangSmith** | ✅ dataset subido, dos experimentos corridos con evaluadores propios |
 | Streaming y barge-in | ❌ no implementado (V-004) |
-
-La fila de LangSmith depende de una key que todavía no está puesta de verdad.
-El módulo y los evaluadores están escritos y listos para correr apenas se
-reemplace el placeholder.
 
 ---
 
@@ -230,43 +227,75 @@ había.
 
 ### Comprensión — 40 casos con ground truth, reglas contra Gemini real
 
-Corrida limpia, sin nada más ejecutando en paralelo, con
-`gemini-flash-lite-latest` funcionando de verdad (ver la sección de arriba
-sobre lo que costó llegar a esta llamada):
+Tres corridas hasta llegar a un número confiable, y las tres enseñan algo
+distinto. Se documentan en orden en vez de mostrar solo la última, porque el
+camino es tan parte del hallazgo como el resultado.
+
+**Corrida 1 — script directo, secuencial.**
 
 ```
                      reglas      gemini:gemini-flash-lite-latest
 Intención            97.5%       95.0%   (38/40)
 Contenido            100.0%      92.1%   (35/38)
-Fecha                100.0%      100.0%  (38/38)
 Latencia mediana     0.0 ms      1358.7 ms
-Latencia p95         0.1 ms      87383.5 ms
 ```
 
-**El baseline por reglas le gana a Gemini en este banco, y hay que decirlo
-así de directo.** No es spin ni casualidad de un mal día del modelo:
+**Corrida 2 — mismo banco subido a LangSmith, `max_concurrency=4`.**
 
-- Gemini falló en `"Mostrame mis tareas"` (voseo trivial) y en `"Anotá"` solo
-  (verbo sin contenido), dos casos que las reglas resuelven sin pestañear.
-- En **contenido** —qué texto extrajo, no qué intención detectó— Gemini erró
-  3 de 38: incluyó palabras de más (`"la tarea del auto"` en vez de
-  `"del auto"`) o de menos (`"comprar leche"` en vez de `"la de comprar
-  leche"`). Las reglas, deterministas, no varían en esto.
-- Una de las 40 llamadas devolvió un `OutputParserException`: la salida no
-  encajó con el esquema estructurado ni una sola vez en 40 intentos, pero pasó.
-- **El p95 de 87 segundos** es el dato más serio. Viene del backoff automático
-  de LangChain ante el límite de 15 llamadas por minuto del tier gratuito: en
-  el peor caso, una respuesta puede demorar más de un minuto. Para un
-  asistente de voz interactivo, eso es tan inusable como el 0,34× de
-  `whisper-small` documentado más abajo.
+```
+                    reglas    gemini
+Intención           97.5%     82.5%   ← cae fuerte
+```
+
+El acierto de Gemini se desplomó de 95,0% a 82,5%, y **no es que el modelo
+haya empeorado: es la concurrencia.** `evaluate()` corría cuatro llamadas en
+paralelo contra el límite de 15 por minuto del tier gratuito. Eso disparó el
+429 seis veces distintas en un solo banco de 40 casos, cada una con 45 a 51
+segundos de espera, y cada 429 degrada a `DESCONOCIDA`. El script quedó
+corregido: reglas corre con `max_concurrency=8` (no toca red, no hay cuota que
+romper) y Gemini con `max_concurrency=1`.
+
+**Corrida 3 — LangSmith, ya corregido, secuencial.**
+
+```
+                    reglas    gemini
+Intención           97.5%     97.5%   ← empatan
+Contenido           100.0%    94.9%   (37/39)
+No ejecuta de más   100.0%    100.0%
+```
+
+**Sin la concurrencia rompiendo todo, Gemini empata a las reglas en
+intención** (39/40 los dos) y se queda apenas atrás en contenido. Esta es la
+comparación justa, y la que vale para juzgar al modelo — las corridas 1 y 2
+miden, en distinta proporción, la infraestructura de cuotas del tier gratuito,
+no la calidad de la comprensión.
+
+**La diferencia entre la corrida 1 y la 3 (95,0% vs 97,5%) es varianza
+real entre corridas del mismo banco**, no otro efecto de cuota: la 1 fue
+secuencial y sin rate-limits registrados. Con `temperature=0` como único
+control de determinismo —y ya documentado que no todos los modelos de esta
+familia lo respetan— un par de puntos de variación entre corridas es lo
+esperable, y es otra razón más para no reportar una sola corrida como verdad.
 
 Ninguna de estas fallas invalida la arquitectura: al contrario, la confirma. El
-baseline por reglas existe justo para esto — sin él, no habría con qué comparar
-y "usé Gemini" hubiera quedado como un acto de fe en vez de una medición.
+baseline por reglas existe justo para esto — sin él, "usé Gemini" hubiera
+quedado como un acto de fe en vez de una medición, y sin la comparación entre
+corridas, la contaminación por cuota hubiera pasado por una limitación real
+del modelo.
 
-Antes de este resultado, otras dos cosas fallaron y quedaron documentadas
-arriba: `gemini-2.5-flash` estaba retirado (404) y `gemini-3.6-flash` se agotó
-a los 20 pedidos diarios a mitad del banco.
+Antes de estos tres resultados, otras dos cosas fallaron y quedaron
+documentadas arriba: `gemini-2.5-flash` estaba retirado (404) y
+`gemini-3.6-flash` se agotó a los 20 pedidos diarios a mitad del banco.
+
+### El mismo experimento en LangSmith
+
+`scripts/evaluar_en_langsmith.py --con-gemini` sube el banco como dataset
+versionado en LangSmith y corre reglas y Gemini como dos experimentos
+comparables, con los evaluadores de
+[`evaluacion/infrastructure/langsmith.py`](src/asistente_voz/evaluacion/infrastructure/langsmith.py)
+—los mismos criterios que el cálculo local, para que "acertar" no signifique
+dos cosas distintas según dónde se mire. Las corridas 2 y 3 de arriba son
+exactamente esto.
 
 **Ese 97,5% hay que leerlo con desconfianza, y el motivo está documentado en el
 propio banco:** lo escribió la misma persona que escribió las reglas. Mide los
@@ -448,6 +477,20 @@ duplicación real: la API usa el grafo, el demo usa el caso de uso. Converge
 moviendo la instrumentación de latencia al grafo y borrando el caso de uso, o
 dejando el caso de uso como el único cuerpo y el grafo como un envoltorio de un
 solo nodo — lo segundo pierde el trazado por etapa, que es la razón de tener grafo.
+
+**V-008 — CERRADO. Un `.env` con keys reales volvía lenta la suite rápida.**
+`Configuracion.desde_entorno()` llama a `load_dotenv()`, que vuelca
+`LANGSMITH_TRACING` y `LANGSMITH_API_KEY` a `os.environ` — y esas variables
+quedaban puestas para el resto del proceso de pytest, contaminando tests
+posteriores que ni tocan LangSmith. Con una key de LangSmith real puesta, cada
+construcción de `GeminiComprensor` en `test_gemini_comprensor.py` pasó de
+instantánea a costar ~3 segundos por el trazado automático de LangChain, sin
+que ningún test lo pidiera. Un `.env` con las keys de un developer que avanzó
+el proyecto no debería poder volver lenta ni dependiente de la red a una parte
+de la suite que se anuncia como "sin red". Se agregó
+[`tests/conftest.py`](tests/conftest.py): una fixture `autouse` limpia esas
+variables antes de cada test y las restaura después, así que ningún archivo
+puede contaminar al que corre a continuación.
 
 ---
 

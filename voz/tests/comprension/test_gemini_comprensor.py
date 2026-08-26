@@ -20,8 +20,23 @@ from asistente_voz.comprension.infrastructure.gemini_comprensor import (
 )
 
 
-def _comprensor() -> GeminiComprensor:
+@pytest.fixture(scope="module")
+def comprensor_compartido() -> GeminiComprensor:
+    """Un solo `GeminiComprensor` para todo el archivo.
+
+    Construir `ChatGoogleGenerativeAI` cuesta 1,5 a 2,5 segundos por instancia
+    —overhead propio del objeto, no de la red, medido con la key ya sin efecto
+    y sin trazado— así que crear una por test volvía el archivo entero lento
+    sin necesidad: cada test reemplaza `_cliente` de todos modos, y lo único
+    que importa de la instancia compartida es que exista.
+    """
     return GeminiComprensor(api_key="key-falsa-de-prueba")
+
+
+@pytest.fixture()
+def comprensor(comprensor_compartido: GeminiComprensor) -> GeminiComprensor:
+    """Alias corto para no reescribir cada test con el nombre largo."""
+    return comprensor_compartido
 
 
 class _ClienteQueFalla:
@@ -35,9 +50,7 @@ class _ClienteQueFalla:
 
 
 class TestDegradacionAntePropuestaVacia:
-    async def test_sin_propuesta_degrada_a_desconocida(self):
-        comprensor = _comprensor()
-
+    async def test_sin_propuesta_degrada_a_desconocida(self, comprensor):
         class _ClienteQueDevuelveNada:
             async def ainvoke(self, _mensajes):
                 return None
@@ -64,8 +77,7 @@ class TestDegradacionAnteUnaFalla:
             ValueError("cuota agotada"),
         ],
     )
-    async def test_cualquier_falla_del_proveedor_degrada_sin_romper(self, error):
-        comprensor = _comprensor()
+    async def test_cualquier_falla_del_proveedor_degrada_sin_romper(self, comprensor, error):
         comprensor._cliente = _ClienteQueFalla(error)
 
         comando = await comprensor.comprender("anotá comprar leche", ContextoDeComprension())
@@ -90,8 +102,7 @@ class TestVisibilidadDeLaFalla:
     consultable: nivel WARNING como mínimo, con el tipo de error adentro.
     """
 
-    async def test_la_falla_se_loguea_en_vez_de_desaparecer(self, caplog):
-        comprensor = _comprensor()
+    async def test_la_falla_se_loguea_en_vez_de_desaparecer(self, comprensor, caplog):
         comprensor._cliente = _ClienteQueFalla(RuntimeError("404 NOT_FOUND: modelo retirado"))
 
         with caplog.at_level(logging.WARNING):
@@ -100,11 +111,10 @@ class TestVisibilidadDeLaFalla:
         assert len(caplog.records) >= 1
         assert caplog.records[0].levelno >= logging.WARNING
 
-    async def test_el_log_dice_que_tipo_de_error_fue(self, caplog):
+    async def test_el_log_dice_que_tipo_de_error_fue(self, comprensor, caplog):
         # Sin el tipo del error, un 404 (modelo retirado) y un 429 (cuota
         # agotada) generan el mismo log genérico, y esos dos problemas se
         # arreglan de formas completamente distintas.
-        comprensor = _comprensor()
         comprensor._cliente = _ClienteQueFalla(TimeoutError("se colgó la conexión"))
 
         with caplog.at_level(logging.WARNING):
@@ -113,9 +123,7 @@ class TestVisibilidadDeLaFalla:
         texto_del_log = " ".join(r.getMessage() for r in caplog.records)
         assert "TimeoutError" in texto_del_log
 
-    async def test_una_llamada_exitosa_no_genera_ruido_de_advertencia(self, caplog):
-        comprensor = _comprensor()
-
+    async def test_una_llamada_exitosa_no_genera_ruido_de_advertencia(self, comprensor, caplog):
         class _ClienteQueFunciona:
             async def ainvoke(self, _mensajes):
                 return _ComandoPropuesto(intencion="crear_tarea", titulo="comprar leche", confianza=0.9)
@@ -132,9 +140,7 @@ class TestVisibilidadDeLaFalla:
 class TestTraduccionDeLaPropuesta:
     """Lo que sí llega del modelo se traduce al vocabulario del dominio."""
 
-    async def test_traduce_intencion_titulo_y_confianza(self):
-        comprensor = _comprensor()
-
+    async def test_traduce_intencion_titulo_y_confianza(self, comprensor):
         class _Cliente:
             async def ainvoke(self, _mensajes):
                 return _ComandoPropuesto(

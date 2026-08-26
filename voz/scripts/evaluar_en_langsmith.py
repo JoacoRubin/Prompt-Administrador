@@ -75,7 +75,14 @@ def principal() -> int:
     print(f"  dataset id: {dataset.id}")
     print(f"  casos nuevos: {nuevos}")
 
-    motores = [("reglas", ComprensorPorReglas())]
+    # Las reglas no tocan la red: paralelizarlas no cuesta nada y no hay cuota
+    # que romper. A Gemini se le mide la concurrencia ANTES de fijarla: 4 en
+    # paralelo contra el límite de 15/min del tier gratuito disparó el 429
+    # seis veces en una corrida de 40 casos e hizo caer el acierto de
+    # intención de 95,0% a 82,5% — no porque el modelo entendiera peor, sino
+    # porque la mitad de los reintentos degradaban a DESCONOCIDA. Medido, no
+    # supuesto: la comparación completa está en el README.
+    motores: list[tuple[str, object, int]] = [("reglas", ComprensorPorReglas(), 8)]
 
     if argumentos.con_gemini:
         if not os.environ.get("GOOGLE_API_KEY"):
@@ -83,19 +90,17 @@ def principal() -> int:
         else:
             from asistente_voz.comprension.infrastructure.gemini_comprensor import GeminiComprensor
 
-            motores.append(("gemini", GeminiComprensor()))
+            motores.append(("gemini", GeminiComprensor(), 1))
 
-    for nombre, comprensor in motores:
-        print(f"\n▸ Experimento: {nombre}")
+    for nombre, comprensor, concurrencia in motores:
+        print(f"\n▸ Experimento: {nombre} (concurrencia={concurrencia})")
         resultados = evaluate(
             envolver(comprensor),
             data=NOMBRE_DATASET,
             evaluators=list(EVALUADORES),
             experiment_prefix=f"comprension-{nombre}",
             metadata={"motor": comprensor.nombre},
-            # Las reglas no tocan la red; Gemini sí y tiene límite de rate en el
-            # tier gratuito. Cuatro en paralelo es un punto medio razonable.
-            max_concurrency=4,
+            max_concurrency=concurrencia,
         )
         print(f"  {resultados}")
 

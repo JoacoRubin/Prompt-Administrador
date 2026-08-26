@@ -9,13 +9,11 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Salidas de los bancos de evaluación. Son resultados de una corrida, no
-# fuente: los números que valen están citados en el README, y cualquiera
-# los puede reproducir con los scripts de `scripts/`.
-wer_*.txt
-e2e.txt
-gemini.txt
-abc.txt
+# Salidas de correr los bancos de evaluación. Son resultados de una corrida,
+# no fuente: los números que valen están citados en el README, y cualquiera
+# los puede reproducir con los scripts de `scripts/`. Anclado a la raíz de
+# `voz/` con `/` inicial para no esconder un futuro fixture .txt en tests/.
+/*.txt
 respuesta.mp3
 
 # Checkpoints de LangGraph: estado de conversaciones reales.

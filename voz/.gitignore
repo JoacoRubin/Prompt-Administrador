@@ -1,0 +1,25 @@
+# Entorno virtual. Se reconstruye con `uv pip install -e ".[dev]"`.
+.venv/
+
+# Bytecode y cachés de herramientas
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Salidas de los bancos de evaluación. Son resultados de una corrida, no
+# fuente: los números que valen están citados en el README, y cualquiera
+# los puede reproducir con los scripts de `scripts/`.
+wer_*.txt
+e2e.txt
+respuesta.mp3
+
+# Checkpoints de LangGraph: estado de conversaciones reales.
+*.sqlite
+*.sqlite-*
+
+# Secretos. Nunca.
+.env
+.env.*
